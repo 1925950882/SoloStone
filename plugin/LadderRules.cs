@@ -235,6 +235,7 @@ public static class LadderRules
 // touch the ladder or the hidden Casual rating and pay no per-match gold, dust, pack, rival gold, achievement or Feat.
 public static class ArenaRules
 {
+    public const double RegularStartingRating = 1250;
     public const string Mode = "Arena";
     public static bool IsArena(string mode) => mode == Mode;
     // A match that moves the ladder: every mode except Casual and Arena (Ranked records carry no mode).

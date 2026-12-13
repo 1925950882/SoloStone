@@ -188,7 +188,13 @@ internal static class LocalAchievementCatalog
         A("fifty-golden-masteries", "Golden Library", "Unlock 50 Golden cards through card mastery."),
         A("all-premium-deck", "All That Glitters", "Win an eligible match of at least four turns with a personal deck whose every card is premium.")
     }.Concat(DungeonRunAchievements.Feats().Concat(MonsterHuntAchievements.Feats())
-        .Select(feat => A(feat.Id, feat.Name, feat.Condition))).ToArray();
+        .Select(feat => A(feat.Id, feat.Name, feat.Condition))).Concat(new[] {
+        A("arena-regular-three-of-a-kind", "Three of a Kind", "Reach 3 wins in Regular Arena with three copies of the same card.", standardPacks: 1),
+        A("arena-regular-house-money", "House Money", "Win a Regular Arena run.", gold: 150),
+        A("arena-regular-big-game-hunter", "Big Game Hunter", "Finish a Regular Arena run at 5–0.", heroSkinId: "HERO_05k"),
+    }).ToArray();
+
+    internal static bool IsArenaFeat(string id) => id != null && id.StartsWith("arena-", StringComparison.Ordinal);
 
     internal static bool IsRunFeat(string id) => DungeonRunAchievements.IsFeat(id) || MonsterHuntAchievements.IsFeat(id);
 
@@ -626,7 +632,7 @@ internal static class LocalAchievementEvaluator
         var earned = new List<LocalAchievementCandidate>();
         foreach (var definition in LocalAchievementCatalog.All)
         {
-            if (unlocked.Contains(definition.Id) || LocalAchievementCatalog.IsRunFeat(definition.Id)) continue;
+            if (unlocked.Contains(definition.Id) || LocalAchievementCatalog.IsRunFeat(definition.Id) || LocalAchievementCatalog.IsArenaFeat(definition.Id)) continue;
             var witness = context.Witness(definition.Id);
             if (witness != null) earned.Add(new LocalAchievementCandidate(definition.Id, witness));
         }

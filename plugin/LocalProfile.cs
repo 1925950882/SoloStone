@@ -120,8 +120,12 @@ public sealed class LocalMatchRecord
     public LocalCasualReceipt Casual;
     // Arena (#6): the run this match belongs to (Mode "Arena" only), and the run's record right after this match settled.
     // Additive and optional like Mode: absent elements keep older saves byte-identical.
+    public ArenaMode ArenaMode;
+    public bool ShouldSerializeArenaMode() => ArenaRunId != null;
     public string ArenaRunId;
     public int ArenaWins, ArenaLosses;
+    public bool ArenaOrphaned;
+    public bool ShouldSerializeArenaOrphaned() => ArenaOrphaned;
     public bool ShouldSerializeArenaRunId() => ArenaRunId != null;
     public bool ShouldSerializeArenaWins() => ArenaRunId != null && Result != null;
     public bool ShouldSerializeArenaLosses() => ArenaRunId != null && Result != null;
@@ -243,6 +247,52 @@ public sealed class LocalProfileData
 {
     public ArenaRun ArenaRun;
     public bool ShouldSerializeArenaRun() => ArenaRun != null;
+    public ArenaRun ClassicArenaRun;
+    public bool ShouldSerializeClassicArenaRun() => ClassicArenaRun != null;
+    public ArenaRun UndergroundArenaRun;
+    public bool ShouldSerializeUndergroundArenaRun() => UndergroundArenaRun != null;
+    public double RegularArenaRating = ArenaRules.RegularStartingRating;
+    public bool ShouldSerializeRegularArenaRating() => RegularArenaRating != ArenaRules.RegularStartingRating;
+    public int RegularArenaLifetimeWins;
+    public bool ShouldSerializeRegularArenaLifetimeWins() => RegularArenaLifetimeWins != 0;
+
+    internal ArenaRun GetArenaRun(ArenaMode mode)
+    {
+        switch (mode)
+        {
+            case ArenaMode.Legacy: return ArenaRun?.Mode == ArenaMode.Legacy ? ArenaRun : null;
+            case ArenaMode.Regular: return ArenaRun;
+            case ArenaMode.Classic: return ClassicArenaRun;
+            case ArenaMode.Underground: return UndergroundArenaRun;
+            default: throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+    }
+
+    internal void SetArenaRun(ArenaMode mode, ArenaRun run)
+    {
+        switch (mode)
+        {
+            case ArenaMode.Legacy:
+            case ArenaMode.Regular: ArenaRun = run; break;
+            case ArenaMode.Classic: ClassicArenaRun = run; break;
+            case ArenaMode.Underground: UndergroundArenaRun = run; break;
+            default: throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+    }
+
+    internal IEnumerable<ArenaRun> ActiveArenaRuns()
+    {
+        if (ArenaRun != null) yield return ArenaRun;
+        if (ClassicArenaRun != null) yield return ClassicArenaRun;
+        if (UndergroundArenaRun != null) yield return UndergroundArenaRun;
+    }
+
+    internal ArenaRun FindArenaRun(string runId) =>
+        runId == null ? null : ActiveArenaRuns().FirstOrDefault(run => run.RunId == runId);
+
+    internal ArenaRun FindArenaRunByDeckKey(string key) =>
+        ArenaRules.IsDeckKey(key) ? ActiveArenaRuns().FirstOrDefault(run => ArenaRules.DeckKey(run.RunId) == key) : null;
+
     public List<ArenaReceipt> ArenaReceipts = new List<ArenaReceipt>();
     public bool ShouldSerializeArenaReceipts() => ArenaReceipts != null && ArenaReceipts.Count != 0;
     // Keep entry keys after the bounded audit receipts roll off, so an old request can never charge twice.
@@ -605,8 +655,8 @@ public sealed partial class LocalProfile : IDisposable
     // V19: Classic play preferences and match modes are unreadable by the V18 release.
     // V20: HiddenLoaners may hold Classic starter keys ("classic-*"), which the V19 release rejects on load.
     // V21: Arena v2/v3 runs and claimed receipts persist their rules version, which the V20 reader rejects on load.
-    // V22: Wild play preferences, ladder state, match modes and versioned Wild pack pools, which the V21 release cannot
-    // read. Every V21 save upgrades with a .v21.bak backup, and the launcher will not roll back to V21 over a V22 save.
+    // V22: Wild play preferences, ladder state, match modes and pack pools, plus per-mode Arena runs, rating and feats.
+    // Every V21 save upgrades with a .v21.bak backup, and the launcher will not roll back to V21 over a V22 save.
     private const int CurrentVersion = 22;
     internal const int SaveVersion = CurrentVersion;
     internal const string ClassicFormat = "Classic";
@@ -956,8 +1006,8 @@ public sealed partial class LocalProfile : IDisposable
         // Arena (#6): only the Ready run's own drafted deck plays in Arena mode, and an Arena deck key plays nowhere else.
         string arenaRunId = null;
         if (ArenaRules.IsArena(mode)) {
-            var run = data.ArenaRun;
-            if (run == null || run.Phase != ArenaPhase.Ready || deck != ArenaRules.DeckKey(run.RunId))
+            var run = data.FindArenaRunByDeckKey(deck);
+            if (run == null || run.Phase != ArenaPhase.Ready)
                 throw new InvalidOperationException("No Ready Arena run for this deck.");
             arenaRunId = run.RunId;
         } else if (ArenaRules.IsDeckKey(deck)) throw new InvalidOperationException("An Arena deck plays only in an Arena match.");
@@ -980,7 +1030,7 @@ public sealed partial class LocalProfile : IDisposable
         next.Pending = new LocalMatchRecord {
             Id = Guid.NewGuid().ToString(), Deck = deck, DeckHero = ResolveDeckHero(deck, data), Opponent = opponent, Seed = seed, FirstPlayer = firstPlayer,
             StartedUtc = DateTime.UtcNow.ToString("o"), RewardVersion = LocalEconomy.RollRewardVersion, GrindTier = GrindTier.Id, RewardFacts = DefaultFacts(), Unstarted = unstarted, DebugScenario = debugScenario,
-            NpcId = npcId, NpcDeckId = npcDeckId, NpcRating = npcRating, NpcDifficulty = npcDifficulty, Mode = mode, ArenaRunId = arenaRunId,
+            NpcId = npcId, NpcDeckId = npcDeckId, NpcRating = npcRating, NpcDifficulty = npcDifficulty, Mode = mode, ArenaRunId = arenaRunId, ArenaMode = data.FindArenaRun(arenaRunId)?.Mode ?? ArenaMode.Legacy,
             PlacementOpponent = Copy(placementOpponent),
             Pet = chosenPet, PetXpBefore = chosenPet != null && data.OwnedPets.Contains(LocalShop.Default.PetFamily(chosenPet))
                 ? (int?)PetXp(LocalShop.Default.PetFamily(chosenPet)) : null
@@ -1238,10 +1288,17 @@ public sealed partial class LocalProfile : IDisposable
     // longer this match's Ready run (a cheat or a hand-edited save) leaves the run alone: the match is still recorded, never stuck.
     private static void SettleArenaRun(LocalProfileData next, LocalMatchRecord match)
     {
-        var run = next.ArenaRun;
-        if (run == null || run.RunId != match.ArenaRunId || run.Phase != ArenaPhase.Ready) return;
-        SettleArenaMatch(next, match.Result);
-        match.ArenaWins = next.ArenaRun.Wins; match.ArenaLosses = next.ArenaRun.Losses;
+        var run = next.FindArenaRun(match.ArenaRunId);
+        if (run == null || run.Phase != ArenaPhase.Ready) {
+            match.ArenaOrphaned = match.ArenaMode == ArenaMode.Regular;
+            return;
+        }
+        run = SettleArenaMatch(next, run, match.Result);
+        if (run.Mode == ArenaMode.Regular) {
+            next.RegularArenaRating = RateRegularArenaMatch(next.RegularArenaRating, match);
+            if (match.Result == "Won") next.RegularArenaLifetimeWins = checked(next.RegularArenaLifetimeWins + 1);
+        }
+        match.ArenaWins = run.Wins; match.ArenaLosses = run.Losses;
     }
 
     public void BuyPack() => Purchase("pack-standard", 1, LocalEconomy.PackPrice, Guid.NewGuid().ToString());
@@ -2090,7 +2147,7 @@ public sealed partial class LocalProfile : IDisposable
 
     private static string ResolveDeckHero(string key, LocalProfileData profile)
     {
-        if (ArenaRules.IsDeckKey(key)) return profile.ArenaRun != null && key == ArenaRules.DeckKey(profile.ArenaRun.RunId) ? profile.ArenaRun.Hero : null;
+        if (ArenaRules.IsDeckKey(key)) return profile.FindArenaRunByDeckKey(key)?.Hero;
         LocalDeck loaner = LocalDecks.Resolve(
             LocalDecks.ClassicStarters.Concat(LocalDecks.All).Concat(LocalDecks.TestLoaners).Concat(LocalDecks.PlayerStarterDecks), key);
         if (loaner != null) return loaner.Hero;
@@ -2163,6 +2220,10 @@ public sealed partial class LocalProfile : IDisposable
     private LocalProfileData Snapshot() => new LocalProfileData {
         Version = CurrentVersion, GrindTier = data.GrindTier, NpcDifficulty = data.NpcDifficulty,
         ArenaRun = data.ArenaRun?.Copy(),
+        ClassicArenaRun = data.ClassicArenaRun?.Copy(),
+        UndergroundArenaRun = data.UndergroundArenaRun?.Copy(),
+        RegularArenaRating = data.RegularArenaRating,
+        RegularArenaLifetimeWins = data.RegularArenaLifetimeWins,
         ArenaReceipts = data.ArenaReceipts.Select(row => row.Copy()).ToList(),
         ArenaEntryRequestIds = data.ArenaEntryRequestIds.ToList(),
         MasteryGrants = data.MasteryGrants.Select(LocalCardMastery.Clone).ToList(),
@@ -3059,7 +3120,8 @@ public sealed partial class LocalProfile : IDisposable
         NpcDifficulty = match.NpcDifficulty, PlacementOpponent = Copy(match.PlacementOpponent), RivalGold = match.RivalGold,
         AchievementContext = Copy(match.AchievementContext), AchievementEvidenceFingerprint = match.AchievementEvidenceFingerprint,
         AchievementGrants = match.AchievementGrants?.Select(Copy).ToList(), Mode = match.Mode,
-        ArenaRunId = match.ArenaRunId, ArenaWins = match.ArenaWins, ArenaLosses = match.ArenaLosses,
+        ArenaMode = match.ArenaMode, ArenaRunId = match.ArenaRunId, ArenaWins = match.ArenaWins, ArenaLosses = match.ArenaLosses,
+        ArenaOrphaned = match.ArenaOrphaned,
         Casual = match.Casual == null ? null : new LocalCasualReceipt { RatingBefore = match.Casual.RatingBefore,
             RatingAfter = match.Casual.RatingAfter, OpponentRating = match.Casual.OpponentRating },
         CardStats = LocalMatchCardStats.Clone(match.CardStats)

@@ -740,6 +740,25 @@ static partial class Program
         File.WriteAllText(Path.Combine(sameNumber.Saves,"profile.xml"),wildProfile.Replace("<Version>22</Version>","<Version>21</Version>"));
         Check(sameNumber.Engine().Rollback().Outcome==RollbackOutcome.Done,"two releases that share V21 roll back over each other's save, which is why Wild took V22");
 
+        // Arena mode slots and lifetime wins require V22 after the first successful save.
+        var arenaModes=NewFixture(temp,profile:ProfileXml(19),saveSchema:19);
+        Check(Update(arenaModes,"2.0.0",22).Outcome==UpdateOutcome.Swapped,"swap from V19 to Arena V22");
+        string arenaModesCode=arenaModes.Code;
+        string arenaModesSavePath=Path.Combine(arenaModes.Saves,"profile.xml");
+        string arenaModesProfile=ProfileXml(22).Replace("</LocalProfileData>",
+            "<RegularArenaLifetimeWins>7</RegularArenaLifetimeWins></LocalProfileData>");
+        File.WriteAllText(arenaModesSavePath,arenaModesProfile);
+        var arenaModesFailed=arenaModes.Engine().ReportHealth(HealthOutcome.Failed,"exit 42");
+        Check(!arenaModesFailed.Restored && arenaModes.Code==arenaModesCode && arenaModes.Engine().JournalActive
+            && File.ReadAllText(arenaModesSavePath)==arenaModesProfile,"failed first start preserves Arena V22 saves and binaries");
+        var arenaModesRollback=arenaModes.Engine().Rollback();
+        Check(arenaModesRollback.Outcome==RollbackOutcome.SaveSchemaTooNew && arenaModesRollback.OffersBackup
+            && new Backups(arenaModes.Root).Verified(arenaModesRollback.BackupId).SaveSchema==19
+            && File.ReadAllText(arenaModesSavePath)==arenaModesProfile,"Arena V22 blocks rollback and offers pre-update V19 save");
+        arenaModes.Engine().RestoreBackup(arenaModesRollback.BackupId);
+        Check(arenaModes.Engine().Rollback().Outcome==RollbackOutcome.Done
+            && File.ReadAllText(arenaModesSavePath)==ProfileXml(19),"Arena rollback succeeds after restoring V19");
+
         // An unreadable save during a failed first start also blocks auto-rollback (fail closed).
         var unreadableAuto=NewFixture(temp,profile:ProfileXml(18),saveSchema:18);
         Check(Update(unreadableAuto,"2.0.0",19).Outcome==UpdateOutcome.Swapped,"swap before unreadable save test");

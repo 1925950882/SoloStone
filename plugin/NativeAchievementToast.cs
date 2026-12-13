@@ -224,7 +224,7 @@ internal sealed class NativeAchievementStep : ILocalAchievementStep
     {
         if (done == null || failure == null) throw new ArgumentNullException(done == null ? nameof(done) : nameof(failure));
         if (Active) Retire();
-        var presentation = LocalAchievementPresentation.Build(new[] { grant });
+        string captionText = LocalAchievementPresentation.ToastCaption(grant);
         ownerFeat = grant.AchievementId;
         operation = id; completed = done; failed = failure;
         ownerProfile = owner ?? throw new InvalidOperationException("Achievement toast profile missing.");
@@ -242,14 +242,14 @@ internal sealed class NativeAchievementStep : ILocalAchievementStep
             int expectedToken = token;
             loadFailed = () => Fail(expectedToken, expected, new InvalidOperationException("Achievement toast widget load failed."));
             expected.WidgetLoadFailed += loadFailed;
-            ready = _ => Ready(expectedToken, expected, presentation);
+            ready = _ => Ready(expectedToken, expected, captionText);
             expected.RegisterReadyListenerDoOnce(ready, expected, true);
-            log?.LogInfo("NATIVE_ACHIEVEMENT_QUEUED " + operation + ";caption=" + presentation.Caption);
+            log?.LogInfo("NATIVE_ACHIEVEMENT_QUEUED " + operation + ";caption=" + captionText);
         }
         catch (Exception error) { Fail(token, widget, error); }
     }
 
-    private void Ready(int expectedToken, WidgetInstance expected, LocalAchievementPresentation presentation)
+    private void Ready(int expectedToken, WidgetInstance expected, string captionText)
     {
         if (!IsCurrent(expectedToken, expected)) { DestroyStale(expected); return; }
         try
@@ -268,7 +268,7 @@ internal sealed class NativeAchievementStep : ILocalAchievementStep
             try { InspectOwnedSubtree(toast.gameObject); }
             catch (Exception error) { log?.LogWarning("NATIVE_ACHIEVEMENT_DIAGNOSTIC " + error.Message); }
             toast.Initialize(new AchievementDataModel {
-                Name = presentation.Caption, Tier = 1, NextTierID = 0,
+                Name = captionText, Tier = 1, NextTierID = 0,
                 Status = (AchievementManager.AchievementStatus)2,
                 Progress = 1, Quota = 1,
                 DisplayMode = (AchievementManager.AchievementDisplayMode)0,

@@ -96,6 +96,9 @@ public sealed partial class LocalProfile
         return new LocalCasualReceipt { RatingBefore = before, RatingAfter = after, OpponentRating = opponent };
     }
 
+    private static double RateRegularArenaMatch(double before, LocalMatchRecord match) =>
+        CasualRules.Apply(before, match.Result, match.NpcRating ?? ArenaRules.RegularStartingRating);
+
     // Casual receipts chain: each step starts where the previous one ended and follows CasualRules; the stored rating is
     // the last step's. The first step's seed is not replayed (it read the ladder at that time), only range-checked: accepted
     // (review 2026-10-28), the hidden Casual rating only picks opponents and pays nothing.
@@ -106,6 +109,8 @@ public sealed partial class LocalProfile
         if (profile.PlayMode != null && profile.PlayMode != CasualRules.ClassicRanked && profile.PlayMode != CasualRules.WildRanked && !CasualRules.IsCasual(profile.PlayMode))
             throw new InvalidOperationException("Unknown play mode.");
         double? standardLast = null, classicLast = null, wildLast = null;
+        double regularArenaRating = ArenaRules.RegularStartingRating;
+        int regularArenaWins = 0;
         foreach (var match in profile.Matches.Concat(profile.Pending == null ? Enumerable.Empty<LocalMatchRecord>() : new[] { profile.Pending }))
         {
             if (match.Mode != null && match.Mode != CasualRules.ClassicRanked && match.Mode != CasualRules.WildRanked && !CasualRules.IsCasual(match.Mode) && !ArenaRules.IsArena(match.Mode))
@@ -113,15 +118,33 @@ public sealed partial class LocalProfile
             bool settled = match != profile.Pending;
             // Arena (#6): a run's match has neither a ladder nor a Casual receipt and must name its run; no other mode may.
             if (ArenaRules.IsArena(match.Mode)) {
+                if (!Enum.IsDefined(typeof(ArenaMode), match.ArenaMode))
+                    throw new InvalidOperationException("Unknown Arena match mode.");
+                var rules = DraftRules.For(match.ArenaMode);
+                bool regular = match.ArenaMode == ArenaMode.Regular;
                 if (match.Casual != null || match.Ladder != null || (match.TierRewards != null && match.TierRewards.Count != 0)
                     || match.RivalGold != 0 || match.Gold != 0 || match.BonusGold != 0 || match.PackReward
-                    || !Guid.TryParseExact(match.ArenaRunId ?? "", "D", out _) || match.ArenaWins < 0 || match.ArenaLosses < 0
+                    || !Guid.TryParseExact(match.ArenaRunId ?? "", "D", out _) || match.Deck != ArenaRules.DeckKey(match.ArenaRunId)
+                    || match.ArenaWins < 0 || match.ArenaWins > rules.MaxWins
+                    || match.ArenaLosses < 0 || match.ArenaLosses > rules.MaxLosses
+                    || match.ArenaWins == rules.MaxWins && match.ArenaLosses == rules.MaxLosses
+                    || (!settled || match.ArenaOrphaned) && (match.ArenaWins != 0 || match.ArenaLosses != 0)
+                    || match.ArenaOrphaned && (!settled || !regular)
+                    || settled && regular && !match.ArenaOrphaned &&
+                        (match.Result == "Won" && match.ArenaWins == 0
+                        || (match.Result == "Lost" || match.Result == "Abandoned") && match.ArenaLosses == 0)
                     || (match.Packs != null && match.Packs.Count != 0) || (settled && match.DustReward != 0)
-                    || (match.AchievementGrants != null && match.AchievementGrants.Count != 0))
+                    || profile.FindArenaRun(match.ArenaRunId) is ArenaRun run && run.Mode != match.ArenaMode)
                     throw new InvalidOperationException("Invalid Arena match record.");
+                // Legacy records predate the Regular rating. Orphan matches never advanced a run.
+                if (settled && regular && !match.ArenaOrphaned) {
+                    regularArenaRating = RateRegularArenaMatch(regularArenaRating, match);
+                    if (match.Result == "Won") regularArenaWins++;
+                }
                 continue;
             }
-            if (match.ArenaRunId != null) throw new InvalidOperationException("Arena run id on a non-Arena match.");
+            if (match.ArenaRunId != null || match.ArenaOrphaned)
+                throw new InvalidOperationException("Arena fields on a non-Arena match.");
             if (!CasualRules.IsCasual(match.Mode) || !settled) {
                 if (match.Casual != null) throw new InvalidOperationException("Casual receipt on a ranked or pending match.");
                 continue;
@@ -144,6 +167,9 @@ public sealed partial class LocalProfile
             (!stored.HasValue || (CasualRules.ValidRating(stored.Value) && Math.Abs(stored.Value - expected.Value) <= RatingTolerance));
         if (!Matches(profile.CasualRating, standardLast) || !Matches(profile.ClassicCasualRating, classicLast) || !Matches(profile.WildCasualRating, wildLast))
             throw new InvalidOperationException("Casual rating does not match the last Casual receipt.");
+        if (profile.RegularArenaLifetimeWins != regularArenaWins || !CasualRules.ValidRating(profile.RegularArenaRating)
+            || Math.Abs(profile.RegularArenaRating - regularArenaRating) > RatingTolerance)
+            throw new InvalidOperationException("Regular Arena rating or lifetime wins do not match settled history.");
     }
 
     private static LadderPosition CheatLegendOne(double rating) => LadderRules.Validate(new LadderPosition {

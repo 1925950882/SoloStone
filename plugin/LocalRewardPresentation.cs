@@ -75,6 +75,20 @@ internal sealed class LocalAchievementPresentation
     internal static string DisplayName(string achievementId) => LocalAchievementCatalog.Get(achievementId)?.Name
         ?? throw new ArgumentException("Unknown achievement id.", nameof(achievementId));
 
+    internal static string ToastCaption(LocalAchievementGrantReceipt grant)
+    {
+        string title = DisplayName(grant.AchievementId);
+        string cosmetic = grant.HeroSkinId != null ? CosmeticName("heroskin-" + grant.HeroSkinId)
+            : grant.CardBackId > 0 ? CosmeticName("cardback-" + grant.CardBackId) : null;
+        if (cosmetic == null) return title;
+        string suffix = " — " + cosmetic;
+        int titleLimit = CaptionLimit - suffix.Length;
+        if (titleLimit < 2) return cosmetic;
+        return (title.Length <= titleLimit ? title : title.Substring(0, titleLimit - 1) + "…") + suffix;
+    }
+
+    private static string CosmeticName(string id) => AchievementExclusiveCosmetics.Find(id)?.Name ?? id;
+
     internal static string SavedRewardText(LocalAchievementGrantReceipt grant)
     {
         if (grant == null) throw new ArgumentNullException(nameof(grant));
@@ -85,12 +99,12 @@ internal sealed class LocalAchievementPresentation
         if (grant.CardBackId > 0)
         {
             string id = "cardback-" + grant.CardBackId;
-            rewards.Add("Card back: " + (AchievementExclusiveCosmetics.Find(id)?.Name ?? id));
+            rewards.Add("Card back: " + CosmeticName(id));
         }
         if (grant.HeroSkinId != null)
         {
             string id = "heroskin-" + grant.HeroSkinId;
-            rewards.Add("Hero skin: " + (AchievementExclusiveCosmetics.Find(id)?.Name ?? id));
+            rewards.Add("Hero skin: " + CosmeticName(id));
         }
         if (grant.LinkedMilestoneId != null)
             rewards.Add("Linked milestone: " + LocalLadderMilestones.DisplayName(grant.LinkedMilestoneId));
@@ -242,7 +256,7 @@ internal static class LocalRewardPresentation
             throw new ArgumentException("A settled reward record is required.", nameof(match));
         string header = match.Result == "Won" ? "VICTORY" : match.Result == "Tied" ? "DRAW" : "DEFEAT";
         string progression = profile?.ProgressionSummary(match) ?? "";
-        if (ArenaRules.IsArena(match.Mode))
+        if (ArenaRules.IsArena(match.Mode) && !(match.AchievementGrants?.Count > 0))
             return new LocalRewardSummary(header, "Arena rewards are paid when the run ends." + progression, Array.Empty<LocalRewardItem>());
         if (LocalEconomy.IsRolled(match.RewardVersion)) return CurrentSummary(match, header, progression);
         var items = new List<LocalRewardItem>();

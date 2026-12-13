@@ -11,6 +11,7 @@ internal sealed class LocalResultsReceipt
     public bool Casual;
     // Arena (#6): no rank, no season line and no per-match gold, dust or pack; the rank line reads the run's record after this match.
     public bool Arena;
+    public ArenaMode ArenaMode;
     public int ArenaWins, ArenaLosses;
     public int Turns, Gold, Dust;
     public int SeasonGamesBefore, SeasonGamesAfter, SeasonWinsBefore, SeasonWinsAfter;
@@ -150,7 +151,7 @@ internal sealed class LocalResultsReceipt
         LocalClassRewardGrant CopyGrant(LocalClassRewardGrant row) => new LocalClassRewardGrant { Hero = row.Hero, Level = row.Level,
             CardId = row.CardId, Premium = row.Premium, Copies = row.Copies, ScheduleVersion = row.ScheduleVersion,
             ScheduledCardId = row.ScheduledCardId, Dust = row.Dust, GrantedUtc = row.GrantedUtc };
-        return new LocalResultsReceipt { MatchId = match.Id, Result = match.Result, Conceded = match.Conceded, Classic = rankedMode == CasualRules.ClassicRanked, Wild = rankedMode == CasualRules.WildRanked, Casual = casual, Arena = arena, ArenaWins = match.ArenaWins, ArenaLosses = match.ArenaLosses,
+        return new LocalResultsReceipt { MatchId = match.Id, Result = match.Result, Conceded = match.Conceded, Classic = rankedMode == CasualRules.ClassicRanked, Wild = rankedMode == CasualRules.WildRanked, Casual = casual, Arena = arena, ArenaMode = match.ArenaMode, ArenaWins = match.ArenaWins, ArenaLosses = match.ArenaLosses,
             Pace = GrindTiers.Find(match.GrindTier),
             Turns = match.Turns, Gold = checked(match.Gold + match.RivalGold), PackReward = match.PackReward, Dust = match.DustReward,
             // Rule version 1 = shop-era one-star folds: shown like legacy (no rank scoop).

@@ -128,6 +128,16 @@ internal static partial class Program
 
     private static void VerifyClassicProfile(string path)
     {
+        ClassicArenaChecks.RunAll(Path.GetDirectoryName(path));
+        var fallback = new System.Diagnostics.ProcessStartInfo("dotnet") { UseShellExecute = false };
+        fallback.ArgumentList.Add(typeof(Program).Assembly.Location);
+        fallback.ArgumentList.Add("--classic-mastery-fallback");
+        fallback.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(path), ClassicArenaChecks.SweepSave));
+        fallback.Environment.Remove("SOLOSTONE_CLASSIC_MATCH_CACHE");
+        using (var child = System.Diagnostics.Process.Start(fallback)) {
+            child.WaitForExit();
+            Check(child.ExitCode == 0, "Classic Arena mastery reloads in a fresh process without Classic definitions");
+        }
         ClassicRulesAcrossLocales();
         ClassicJaraxxusHistory();
         NpcWorldIntegrationTests.ClassicQueues();
@@ -155,7 +165,7 @@ internal static partial class Program
         var combined = NativeUIProjection.PlayerLoanerKeys.Concat(starters.Select(d => d.Id)).ToList();
         var ordered = NativeUIProjection.ExpectedNativeSortOrders(Array.Empty<System.Collections.Generic.KeyValuePair<long,long>>(), combined);
         Check(ordered.Values.Distinct().Count() == combined.Count && !NativeUIProjection.IsDisabledFormatMode("CLASSIC")
-            && NativeUIProjection.IsDisabledFormatMode("WILD"), "Classic picker availability and distinct tray slots");
+            && !NativeUIProjection.IsDisabledFormatMode("WILD"), "Classic and Wild remain available alongside distinct Classic starter slots");
         foreach (var deck in starters) {
             long id = NativeUIProjection.DeckId(deck.Id);
             Check(NativeUIProjection.IsLoanerId(id) && NativeUIProjection.IsExactLoaner(id, deck.Hero, deck.CardIds)
@@ -424,6 +434,21 @@ internal static partial class Program
             Check(LocalDecks.ClassicStarters.Count == 0 && unavailable.IsLoanerHidden(starter.Id),
                 "a hidden Classic starter stays loadable with Classic unavailable");
         Console.WriteLine("PASS Classic decks, ladder, milestones, packs, crafting and reload");
+    }
+
+    private static void ClassicMasteryFallback(string path)
+    {
+        ClassicCompatibility.Disable("test: Classic catalog missing");
+        string cardId = XDocument.Load(path).Descendants("LocalMasteryGrant").Select(row => (string)row.Element("CardId"))
+            .Distinct(StringComparer.Ordinal).Single(id => LocalDecks.StoredClassicCard(id));
+        Check(!Cards.All.Any(card => card.Id == cardId) && LocalDecks.ClassicCards.Value.Length == 0,
+            "mastered card's live definition is absent before profile validation");
+        byte[] before = File.ReadAllBytes(path);
+        using var profile = new LocalProfile(path);
+        var grant = profile.FeatsSnapshot().MasteryGrants.Single(row => row.Premium == 1 && row.CardId == cardId);
+        Check(grant.Wins >= 1 && profile.History.Any(match => match.Id == grant.MatchId && match.ArenaMode == ArenaMode.Classic)
+            && before.SequenceEqual(File.ReadAllBytes(path)), "historical Classic mastery and receipt survive reload");
+        Console.WriteLine("PASS Classic Arena mastery reload with Classic definitions unavailable");
     }
 
     private static void ClassicFallback(string path, string cause)

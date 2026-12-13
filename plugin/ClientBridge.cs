@@ -645,7 +645,8 @@ internal static partial class ClientBridge
             || record.Seed != prepared.Seed)
             throw new InvalidOperationException("Prepared match differs from its pending record.");
         EnsureCanStart();
-        if (prepared.Match.IsClassic != (record.Mode == CasualRules.ClassicMode || record.Mode == CasualRules.ClassicRanked))
+        if (prepared.Match.IsClassic != (record.Mode == CasualRules.ClassicMode || record.Mode == CasualRules.ClassicRanked
+            || ArenaRules.IsArena(record.Mode) && record.ArenaMode == ArenaMode.Classic))
             throw new InvalidOperationException("The selected deck and pending match formats differ.");
         if (CasualRules.IsWild(record.Mode)) prepared.Match.IsWild = true;
         LocalDeck player = prepared.Player;

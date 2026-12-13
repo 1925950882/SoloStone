@@ -182,7 +182,8 @@ internal static class PluginSourcePins
             || !ack.Contains("phase = LocalRewardPhase.SaveError;") || !ack.Contains("ShowAckRetry(expectedMatchId, error.Message);")
             || !retry.Contains("matchId != expectedMatchId || generation != expectedGeneration || phase != LocalRewardPhase.SaveError")
             || !retry.Contains("AcknowledgeAndRoute(expectedMatchId);")
-            || !route.Contains("NativeUIProbe.Navigate(arena ? SceneMgr.Mode.DRAFT : SceneMgr.Mode.TOURNAMENT);")
+            || !route.Contains("ArenaServiceRegistry.Current = NativeArenaMenu.ServiceFor(NativeUIProbe.RewardProfile, arena.Value);")
+            || !route.Contains("NativeUIProbe.Navigate(arena.HasValue ? SceneMgr.Mode.DRAFT : SceneMgr.Mode.TOURNAMENT);")
             || !route.Contains("NativeResultsUI.RouteCompleted(expectedMatch);"))
             failures.Add("an Arena receipt resumed in HUB must keep its DRAFT route through acknowledgement and its save retry");
     }

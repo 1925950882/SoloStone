@@ -122,6 +122,7 @@ public sealed partial class LocalProfile
                     throw new InvalidOperationException("Unknown Arena match mode.");
                 var rules = DraftRules.For(match.ArenaMode);
                 bool regular = match.ArenaMode == ArenaMode.Regular;
+                bool tracksOrphans = regular || match.ArenaMode == ArenaMode.Classic;
                 if (match.Casual != null || match.Ladder != null || (match.TierRewards != null && match.TierRewards.Count != 0)
                     || match.RivalGold != 0 || match.Gold != 0 || match.BonusGold != 0 || match.PackReward
                     || !Guid.TryParseExact(match.ArenaRunId ?? "", "D", out _) || match.Deck != ArenaRules.DeckKey(match.ArenaRunId)
@@ -129,8 +130,8 @@ public sealed partial class LocalProfile
                     || match.ArenaLosses < 0 || match.ArenaLosses > rules.MaxLosses
                     || match.ArenaWins == rules.MaxWins && match.ArenaLosses == rules.MaxLosses
                     || (!settled || match.ArenaOrphaned) && (match.ArenaWins != 0 || match.ArenaLosses != 0)
-                    || match.ArenaOrphaned && (!settled || !regular)
-                    || settled && regular && !match.ArenaOrphaned &&
+                    || match.ArenaOrphaned && (!settled || !tracksOrphans)
+                    || settled && tracksOrphans && !match.ArenaOrphaned &&
                         (match.Result == "Won" && match.ArenaWins == 0
                         || (match.Result == "Lost" || match.Result == "Abandoned") && match.ArenaLosses == 0)
                     || (match.Packs != null && match.Packs.Count != 0) || (settled && match.DustReward != 0)

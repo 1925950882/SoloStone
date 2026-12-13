@@ -20,6 +20,11 @@ public sealed class ArenaService : IArenaService
         Mode = mode;
     }
 
+    // Classic drafts from the installed Classic (VAN_) pool: the selector UI and the service gate share this answer.
+    internal static bool ClassicArenaAvailable => ClassicCompatibility.Enabled && LocalDecks.ClassicCards.Value.Length != 0;
+    internal static string ClassicAvailabilityError => ClassicCompatibility.Enabled
+        ? "Classic cards are unavailable on this client." : ClassicCompatibility.UnavailableReason ?? "Classic is unavailable on this client.";
+
     public ArenaView View()
     {
         var run = profile.GetArenaRun(Mode);
@@ -40,8 +45,9 @@ public sealed class ArenaService : IArenaService
             Deck = run?.Deck.ToList() ?? new List<string>(),
             DeckPremiums = PaddedPremiums(run), Reward = ArenaRun.CopyReward(run?.Reward),
             EntryCost = rules.EntryGold, GoldBalance = profile.Gold,
-            // Preview only: the generic Standard pack art. The paid set is chosen when the run ends (by missing copies), so no set is promised.
-            RewardTable = rules.RewardTable(run?.GrindTier ?? profile.GrindTier.Id, DraftRules.PreviewPackType).Select(ArenaRun.CopyReward).ToList()
+            // Preview only: the generic Standard pack art (Classic runs: the Classic pack). The paid set is chosen when the
+            // run ends (by missing copies; a Classic run always pays Classic packs), so no set is promised.
+            RewardTable = rules.RewardTable(run?.GrindTier ?? profile.GrindTier.Id, rules.ModePreviewPackType).Select(ArenaRun.CopyReward).ToList()
         };
     }
 
@@ -92,7 +98,9 @@ public sealed class ArenaService : IArenaService
             var current = profile.GetArenaRun(Mode);
             return current != null && current.EntryRequestId == requestId ? View() : Error("Entry request already used.");
         }
-        if (Mode != ArenaMode.Regular) return Error("This Arena mode is unavailable.");
+        if (Mode != ArenaMode.Regular && Mode != ArenaMode.Classic) return Error("This Arena mode is unavailable.");
+        // Classic drafts need the installed Classic (VAN_) card pool; without it a saved Classic run stays loadable but no new one starts.
+        if (Mode == ArenaMode.Classic && !ClassicArenaAvailable) return Error(ClassicAvailabilityError);
         if (profile.GetArenaRun(Mode) != null) return Error("An Arena run is already active.");
         if (profile.Pending != null) return Error("A match is pending.");
         if (profile.HasPendingRewardPresentation || profile.PackRevealPending) return Error("A reward presentation is pending.");
@@ -174,7 +182,7 @@ public sealed class ArenaService : IArenaService
             var current = next.FindArenaRun(run.RunId);
             if (current == null || current.Phase == ArenaPhase.RewardPending) throw new InvalidOperationException("No matching active Arena run.");
             if (next.Pending != null) throw new InvalidOperationException("A match is pending.");
-            current.End(true, LocalProfile.RewardPackSet(next, new LocalMatchRecord { Id = current.RunId, Seed = unchecked((int)current.Seed) }));
+            current.End(true, LocalProfile.ArenaRewardPack(next, current));
             LocalProfile.PayArenaReward(next, current);
         });
     }
@@ -216,6 +224,9 @@ public sealed partial class LocalProfile
 {
     internal const int MaximumArenaRequests = MaximumRecords;
     private const int MaximumArenaReceipts = 20;
+    // Resumed results return directly to DRAFT, without visiting the mode picker.
+    internal ArenaMode ArenaModeOnStartup => data.FindArenaRun(PendingRewardPresentation?.ArenaRunId)?.Mode ?? ArenaMode.Regular;
+
     public ArenaRun ArenaRun => GetArenaRun(ArenaMode.Regular);
     public ArenaRun GetArenaRun(ArenaMode mode) => data.GetArenaRun(mode)?.Copy();
     public ArenaRun FindArenaRun(string runId) => data.FindArenaRun(runId)?.Copy();
@@ -226,10 +237,15 @@ public sealed partial class LocalProfile
     internal bool ArenaReceiptSeen(string id, ArenaMode mode) => data.ArenaReceipts.Any(row => row.RunId == id
         && (row.Mode == mode || mode == ArenaMode.Regular && row.Mode == ArenaMode.Legacy));
 
+    // The pack set a run pays into: Regular/Legacy weight the Standard sets by missing copies; Classic pays Classic packs only.
+    internal static string ArenaRewardPack(LocalProfileData next, ArenaRun run) =>
+        run.Mode == ArenaMode.Classic ? FairPackRules.Classic
+        : RewardPackSet(next, new LocalMatchRecord { Id = run.RunId, Seed = unchecked((int)run.Seed) });
+
     // The match receipt, run progress and any terminal payout share one profile commit.
     private static ArenaRun SettleArenaMatch(LocalProfileData next, ArenaRun run, string result)
     {
-        string pack = RewardPackSet(next, new LocalMatchRecord { Id = run.RunId, Seed = unchecked((int)run.Seed) });
+        string pack = ArenaRewardPack(next, run);
         var settled = run.SettleMatch(result, pack);
         next.SetArenaRun(settled.Mode, settled);
         if (settled.Phase == ArenaPhase.RewardPending) PayArenaReward(next, settled);

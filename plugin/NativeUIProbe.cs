@@ -333,12 +333,14 @@ internal static partial class NativeUIProbe
     // The crafting ledger and the Arena service act on the bound save: both are set and cleared together, here only.
     private static void BindSave(LocalProfile selectedProfile)
     {
+        NativeArenaMenu.Close();
 #if STANDARD_PROOF
         CraftingLedgerRegistry.Current = null;
         ArenaServiceRegistry.Current = null;
 #else
         CraftingLedgerRegistry.Current = selectedProfile == null ? null : new LocalCraftingLedger(selectedProfile);
-        ArenaServiceRegistry.Current = selectedProfile == null ? null : new ArenaService(selectedProfile, () => NpcWorldRuntime.Arena != null);
+        ArenaServiceRegistry.Current = selectedProfile == null ? null
+            : NativeArenaMenu.ServiceFor(selectedProfile, selectedProfile.ArenaModeOnStartup);
 #endif
     }
 
@@ -405,6 +407,7 @@ internal static partial class NativeUIProbe
             NativeArena.Update();
             NativeArena.WatchSceneLoad();
             if (AtHome()) NativeHomeUI.UpdateJournal(Box.Get(), message => log.LogInfo(message), NativeHiddenEntries.Active);
+            else NativeArenaMenu.Close();
             if (sceneWaiting && SplashScreen.Get() == null && !SceneMgr.Get().IsTransitioning() && SceneMgr.Get().GetMode() == target)
             {
                 sceneWaiting = false; State("SceneLoaded:" + target);
@@ -1629,7 +1632,11 @@ internal static partial class NativeUIProbe
             CollectionManager.Get().NotifyOfBoxTransitionStart();
             Navigate(SceneMgr.Mode.COLLECTIONMANAGER);
         }
-        else if (route == NativeMenuTarget.Arena) Navigate(SceneMgr.Mode.DRAFT);
+        else if (route == NativeMenuTarget.Arena)
+        {
+            if (Profile != null && ArenaServiceRegistry.Current is ArenaService) NativeArenaMenu.Open(Profile);
+            else Navigate(SceneMgr.Mode.DRAFT);
+        }
         else if (route == NativeMenuTarget.Pack) Navigate(SceneMgr.Mode.PACKOPENING);
         else if (route == NativeMenuTarget.LocalShop) { } // NativeShop raised this press after opening the local shop.
         else if (route == NativeMenuTarget.Modes) NativeModesMenu.Open();
@@ -1709,6 +1716,7 @@ internal static partial class NativeUIProbe
                 PublishMedal();
                 if (lastSelectedId != 0) Options.Get().SetLong(Option.LAST_CUSTOM_DECK_CHOSEN, lastSelectedId);
             }
+            NativeArenaMenu.Close();
             target = mode; sceneWaiting = true; sceneBegan = Time.realtimeSinceStartup;
             State("Loading:" + mode);
             var transition = new JobDefinition("NativeUI.StageScene", StageScene(mode), Array.Empty<IJobDependency>());

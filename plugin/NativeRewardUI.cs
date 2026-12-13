@@ -1289,14 +1289,16 @@ internal static class NativeRewardUI
     }
 
     // Arena returns to the run or its chest. Constructed returns to the picker with the played deck selected.
-    private static void FinishRoute(string expectedMatch, bool arena)
+    private static void FinishRoute(string expectedMatch, ArenaMode? arena)
     {
         phase = LocalRewardPhase.RouteChoice;
         try { NativeUIProbe.RememberPlayedDeck(playedDeck); }
         catch (Exception error) { log?.LogWarning("NATIVE_RESULTS_PLAYED_DECK " + error.Message); }
         LocalLadder.RewardPresentationComplete();
+        if (arena.HasValue)
+            ArenaServiceRegistry.Current = NativeArenaMenu.ServiceFor(NativeUIProbe.RewardProfile, arena.Value);
         // A dropped request is retried by NativeUIProbe's finished-match route while GAMEPLAY remains.
-        NativeUIProbe.Navigate(arena ? SceneMgr.Mode.DRAFT : SceneMgr.Mode.TOURNAMENT);
+        NativeUIProbe.Navigate(arena.HasValue ? SceneMgr.Mode.DRAFT : SceneMgr.Mode.TOURNAMENT);
         NativeResultsUI.RouteCompleted(expectedMatch);
         ResetFlow();
     }

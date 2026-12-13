@@ -55,14 +55,17 @@ public sealed class DraftRules
     private static readonly Lazy<DraftRules> arena = new Lazy<DraftRules>(() => new DraftRules(CurrentVersion));
     private static readonly Lazy<DraftRules> legacy = new Lazy<DraftRules>(() => new DraftRules(1));
     private static readonly Lazy<DraftRules> regular = new Lazy<DraftRules>(() => new DraftRules(CurrentVersion, mode: ArenaMode.Regular));
+    // Classic 2014 Arena: its own table (the "classic" section), VAN_ pool, no packages and no nudge. One table serves every
+    // rules version: the versioned v1-v3 differences (package size, nudge) are all Regular/Legacy-only.
+    private static readonly Lazy<DraftRules> classicRules = new Lazy<DraftRules>(() => new DraftRules(CurrentVersion, mode: ArenaMode.Classic));
 
     public static DraftRules For(ArenaMode mode, int version = CurrentVersion)
     {
         switch (mode)
         {
             case ArenaMode.Regular when version == CurrentVersion: return regular.Value;
+            case ArenaMode.Classic when version >= 1 && version <= CurrentVersion: return classicRules.Value;
             case ArenaMode.Legacy:
-            case ArenaMode.Classic:
             case ArenaMode.Underground: return Arena(version);
             default: throw new InvalidOperationException("Unknown Arena mode or rules version.");
         }
@@ -88,6 +91,7 @@ public sealed class DraftRules
     private readonly int[][] rewards;
     private readonly int synergyEarly, synergyLate, beastCoverageChance;
     private readonly bool nudgeOn;
+    private readonly ArenaMode mode;
     private readonly bool focusedSupport;
     // Built on the first offer only: reading the rules (View with no run, validation) never touches the card pool.
     private readonly Lazy<EngineCard[]> pool;
@@ -96,8 +100,8 @@ public sealed class DraftRules
 
     // Tests only: the same rules over a fixed card list (a tiny pool exercises the offer fallback). synergyNudge: false
     // gives the same rules with the nudge switched off, the controlled baseline the statistical tests compare against.
-    internal static DraftRules WithPool(IEnumerable<EngineCard> cards, int version = 1, bool synergyNudge = true) =>
-        new DraftRules(version, cards.ToArray(), synergyNudge);
+    internal static DraftRules WithPool(IEnumerable<EngineCard> cards, int version = 1, bool synergyNudge = true, ArenaMode mode = ArenaMode.Legacy) =>
+        new DraftRules(version, cards.ToArray(), synergyNudge, mode: mode);
     // Paired balance samples compare offer policies while holding the current curated groups fixed.
     internal static DraftRules WithoutFocusedSupport() => new DraftRules(CurrentVersion, focusedSupport: false);
     // Called once with a message when an offer had to fall back (the plugin logs it); never throws.
@@ -109,18 +113,21 @@ public sealed class DraftRules
     private DraftRules(int version, EngineCard[] poolOverride = null, bool synergyNudge = true, bool focusedSupport = true, ArenaMode mode = ArenaMode.Legacy)
     {
         Version = version;
-        nudgeOn = version >= 2 && synergyNudge;
+        this.mode = mode;
+        nudgeOn = version >= 2 && synergyNudge && mode != ArenaMode.Classic;
         this.focusedSupport = version >= 3 && focusedSupport;
         using (var stream = typeof(DraftRules).Assembly.GetManifestResourceStream("SoloStone.Arena.arena-rules-v1.json"))
         {
             var root = EmbeddedJson.Object(EmbeddedJson.Read(stream));
             if (Required(root, "version") != CurrentVersion) throw new InvalidOperationException("Invalid Arena rules version.");
-            var run = mode == ArenaMode.Regular ? EmbeddedJson.Object(root["regular"]) : root;
+            // Regular and Classic carry their own section; Legacy reads the root table (which holds every key it needs).
+            var run = mode == ArenaMode.Regular ? EmbeddedJson.Object(root["regular"]) : mode == ArenaMode.Classic ? EmbeddedJson.Object(root["classic"]) : root;
             EntryGold = Required(run, "entryGold");
             DeckSize = Required(root, "deckSize"); OfferSize = Required(root, "offerSize");
             MaxWins = Required(run, "maxWins"); MaxLosses = Required(run, "maxLosses");
-            ClassWeight = Required(root, "classWeight");
-            LegendaryPackageSize = version == 1 ? 0 : Required(root, "legendaryPackageSize");
+            ClassWeight = Required(mode == ArenaMode.Classic ? run : root, "classWeight");
+            // Classic 2014 has no companion packages and no first-pick legendary; every rarity (legendary included) rolls its weight.
+            LegendaryPackageSize = mode == ArenaMode.Classic || version == 1 ? 0 : Required(root, "legendaryPackageSize");
             var nudge = root.TryGetValue("synergyNudge", out object nudgeValue) && nudgeValue is JsonNode nudgeRow ? nudgeRow : null;
             if (nudge == null) throw new InvalidOperationException("Missing Arena rule: synergyNudge.");
             synergyEarly = Required(nudge, "earlyChance");
@@ -128,9 +135,9 @@ public sealed class DraftRules
             synergyLate = Required(nudge, "lateChance");
             SynergyEmergentThreshold = Required(nudge, "emergentThreshold");
             SynergyCopyDecayPercent = Required(nudge, "copyDecayPercent");
-            heroes = EmbeddedJson.Array(root["heroes"]).Cast<string>().ToArray();
-            denyIds = new HashSet<string>(EmbeddedJson.Array(root["denyIds"]).Cast<string>(), StringComparer.Ordinal);
-            rarities = EmbeddedJson.Array(root["rarities"]).Select(value => {
+            heroes = EmbeddedJson.Array((mode == ArenaMode.Classic ? run : root)["heroes"]).Cast<string>().ToArray();
+            denyIds = new HashSet<string>(EmbeddedJson.Array((mode == ArenaMode.Classic ? run : root)["denyIds"]).Cast<string>(), StringComparer.Ordinal);
+            rarities = EmbeddedJson.Array((mode == ArenaMode.Classic ? run : root)["rarities"]).Select(value => {
                 var row = EmbeddedJson.Object(value);
                 return new KeyValuePair<Rarity, int>((Rarity)Enum.Parse(typeof(Rarity), EmbeddedJson.Text(row, "rarity")), Required(row, "weight"));
             }).ToArray();
@@ -141,15 +148,16 @@ public sealed class DraftRules
             }).ToArray();
         }
         if (EntryGold <= 0 || DeckSize <= 0 || OfferSize < 2 || MaxWins <= 0 || MaxLosses <= 0
-            || LegendaryPackageSize >= DeckSize || version >= 2 && LegendaryPackageSize != 3
+            || LegendaryPackageSize >= DeckSize || version >= 2 && LegendaryPackageSize != 3 && mode != ArenaMode.Classic
             || ClassWeight <= 0 || heroes.Distinct().Count() != heroes.Length || heroes.Length < OfferSize
-            || rarities.Length == 0 || rarities.Any(row => row.Value <= 0 || row.Key == Rarity.LEGENDARY)
+            || rarities.Length == 0 || rarities.Any(row => row.Value <= 0 || row.Key == Rarity.LEGENDARY && mode != ArenaMode.Classic)
             || rewards.Length != MaxWins + 1 || rewards.Any(row => row.Any(value => value < 0))
             || beastCoverageChance < 0 || beastCoverageChance > 100 || synergyEarly < 0 || synergyEarly > 100 || synergyLate < 0 || synergyLate > synergyEarly
             || SynergyEmergentThreshold < 1 || SynergyCopyDecayPercent < 1 || SynergyCopyDecayPercent > 100)
             throw new InvalidOperationException("Invalid Arena rules.");
-        var activeCards = new Lazy<EngineCard[]>(() => poolOverride ?? LocalCardCatalog.ActivePoolIds()
-            .Select(Cards.FromId).Where(LocalCardCatalog.IsStandard).ToArray());
+        var activeCards = new Lazy<EngineCard[]>(() => poolOverride ?? (mode == ArenaMode.Classic
+            ? LocalDecks.ClassicCards.Value
+            : LocalCardCatalog.ActivePoolIds().Select(Cards.FromId).Where(LocalCardCatalog.IsStandard).ToArray()));
         pool = new Lazy<EngineCard[]>(() => poolOverride ?? activeCards.Value.Where(Eligible)
             .OrderBy(card => card.Id, StringComparer.Ordinal).ToArray());
         staticGroups = new Lazy<IReadOnlyDictionary<string, LegendaryGroup>>(() => LegendaryPackageSize == 0
@@ -237,6 +245,8 @@ public sealed class DraftRules
     {
         // #481: random draft and loot pools exclude every banned group, including Quests.
         if (SabberStoneCore.Model.GenerationBans.DraftExcluded(card)) return false;
+        if (mode == ArenaMode.Classic)
+            return card != null && card.Collectible && card.Id.StartsWith("VAN_", StringComparison.Ordinal) && !denyIds.Contains(card.Id);
         return EligibleArenaCard(card);
     }
 
@@ -329,7 +339,7 @@ public sealed class DraftRules
             && (LegendaryPackageSize == 0 || card.Rarity != Rarity.LEGENDARY)
             && (hero != "HERO_11" || Enumerable.Range(0, 3).Sum(i => Math.Max(runes[i], card[(GameTag)(2196 + i)])) <= 3)).ToArray();
         Rarity rarity = Rarity.LEGENDARY;
-        if (slot != 1)
+        if (slot != 1 || mode == ArenaMode.Classic)
         {
             int roll = StableSeed.Index(decision, rarities.Sum(row => row.Value));
             foreach (var row in rarities) { roll -= row.Value; if (roll < 0) { rarity = row.Key; break; } }
@@ -531,10 +541,16 @@ public sealed class DraftRules
     }
     private readonly Dictionary<string, IReadOnlyList<ArenaReward>> rewardTables = new Dictionary<string, IReadOnlyList<ArenaReward>>();
     internal static string PreviewPackType => FairPackRules.PackTypes.Contains(FairPackRules.Standard) ? FairPackRules.Standard : FairPackRules.PackTypes.FirstOrDefault();
+    // Classic runs preview and pay Classic packs only (a saved run stays payable even if the Classic client pool went away).
+    internal string ModePreviewPackType => mode == ArenaMode.Classic ? FairPackRules.Classic : PreviewPackType;
+
+    // A legendary by card id, for feats that ask whether a drafted card is one. Unknown ids (a retired card) are not.
+    public bool IsLegendary(string id) => !string.IsNullOrEmpty(id) && KnownCard(id)?.Rarity == Rarity.LEGENDARY;
 
     public ArenaReward Reward(string runId, int wins, string tierId, string packType)
     {
-        if (wins < 0 || wins > MaxWins || !FairPackRules.PackTypes.Contains(packType))
+        if (wins < 0 || wins > MaxWins || !FairPackRules.PackTypes.Contains(packType)
+            && !(mode == ArenaMode.Classic && packType == FairPackRules.Classic))
             throw new InvalidOperationException("Invalid Arena reward inputs.");
         var row = rewards[wins]; var tier = GrindTiers.Find(tierId);
         return new ArenaReward { RunId = runId, Wins = wins, Gold = tier.Gold(row[1]), Dust = tier.Dust(row[2]),

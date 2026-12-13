@@ -136,35 +136,63 @@ public sealed partial class LocalProfile
     private static void GrantArenaFeats(LocalProfileData next, LocalMatchRecord match)
     {
         var run = next.FindArenaRun(match.ArenaRunId);
-        if (run == null || run.Mode != ArenaMode.Regular || match.Result != "Won") return;
+        if (run == null || run.Mode != match.ArenaMode || run.Wins != match.ArenaWins || run.Losses != match.ArenaLosses
+            || match.AchievementContext == null || match.Result != "Won" || match.Conceded || match.DebugScenario) return;
         void Earn(string id, string cardId = null) {
             var witness = new LocalAchievementWitnessRecord { Kind = "Career", Value = match.ArenaWins, Identity = cardId };
             if (EligibleArenaFeat(id, match, witness, run))
                 ApplyAchievementGrant(next, id, "Match", match, witness);
         }
-        if (match.ArenaWins == 3) {
-            string cardId = run.Deck.GroupBy(id => id, StringComparer.Ordinal).FirstOrDefault(group => group.Count() >= 3)?.Key;
-            Earn("arena-regular-three-of-a-kind", cardId);
+        if (run.Mode == ArenaMode.Regular) {
+            if (match.ArenaWins == 3) {
+                string cardId = run.Deck.GroupBy(id => id, StringComparer.Ordinal).FirstOrDefault(group => group.Count() >= 3)?.Key;
+                Earn("arena-regular-three-of-a-kind", cardId);
+            }
+            Earn("arena-regular-house-money");
+            Earn("arena-regular-big-game-hunter");
+        } else if (run.Mode == ArenaMode.Classic) {
+            if (match.ArenaWins == 7) {
+                // Preserve the draft's card identities after the chest clears the run. Mastery tracks only owned copies.
+                var witness = new LocalAchievementWitnessRecord { Kind = "Career", Value = 7, BaseCardIds = ClassicDraftIds(run) };
+                const string id = "arena-classic-old-school";
+                if (EligibleArenaFeat(id, match, witness, run))
+                    ApplyAchievementGrant(next, id, "Match", match, witness);
+            }
+            Earn("arena-classic-like-the-wind");
+            Earn("arena-classic-flawless");
         }
-        Earn("arena-regular-house-money");
-        Earn("arena-regular-big-game-hunter");
         if (match.AchievementGrants.Count != 0) next.PendingAchievementToastMatchIds.Add(match.Id);
     }
 
+    private static List<string> ClassicDraftIds(ArenaRun run) =>
+        run.Deck.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToList();
+
+    private static bool ValidClassicDraftWitness(LocalAchievementWitnessRecord witness) =>
+        witness.Value == 7 && witness.Identity == null && witness.BaseCardIds.Count > 0
+        && ValidSortedIds(witness.BaseCardIds, DraftRules.For(ArenaMode.Classic).DeckSize,
+            id => LocalDecks.ClassicLedger.Value.TryGetValue(id, out var card) && card.Rarity != Rarity.LEGENDARY);
+
     private static bool EligibleArenaFeat(string id, LocalMatchRecord match, LocalAchievementWitnessRecord witness, ArenaRun run)
     {
-        if (!ArenaRules.IsArena(match.Mode) || match.ArenaMode != ArenaMode.Regular || match.ArenaOrphaned
+        if (!ArenaRules.IsArena(match.Mode) || match.ArenaOrphaned
             || match.AchievementContext == null || match.Result != "Won" || match.Conceded || match.DebugScenario
             || witness.Value != match.ArenaWins) return false;
         switch (id) {
             case "arena-regular-three-of-a-kind":
                 // The witness preserves the qualifying card after the chest is claimed and the draft is removed.
-                return match.ArenaWins == 3 && ValidAchievementCardId(witness.Identity)
+                return match.ArenaMode == ArenaMode.Regular && match.ArenaWins == 3 && ValidAchievementCardId(witness.Identity)
                     && (run == null || run.Deck.Count(card => card == witness.Identity) >= 3);
             case "arena-regular-house-money":
-                return match.ArenaWins == 5 && witness.Identity == null;
+                return match.ArenaMode == ArenaMode.Regular && match.ArenaWins == 5 && witness.Identity == null;
             case "arena-regular-big-game-hunter":
-                return match.ArenaWins == 5 && match.ArenaLosses == 0 && witness.Identity == null;
+                return match.ArenaMode == ArenaMode.Regular && match.ArenaWins == 5 && match.ArenaLosses == 0 && witness.Identity == null;
+            case "arena-classic-old-school":
+                return match.ArenaMode == ArenaMode.Classic && ValidClassicDraftWitness(witness)
+                    && (run == null || ClassicDraftIds(run).SequenceEqual(witness.BaseCardIds));
+            case "arena-classic-like-the-wind":
+                return match.ArenaMode == ArenaMode.Classic && match.ArenaWins == 12 && witness.Identity == null;
+            case "arena-classic-flawless":
+                return match.ArenaMode == ArenaMode.Classic && match.ArenaWins == 12 && match.ArenaLosses == 0 && witness.Identity == null;
             default:
                 return false;
         }
@@ -649,7 +677,7 @@ public sealed partial class LocalProfile
             && receipt.HeroSkinId == expected.HeroSkinId && receipt.LinkedMilestoneId == expected.LinkedMilestoneId;
     }
 
-    private static bool ValidWitness(LocalAchievementWitnessRecord row)
+    private static bool ValidWitness(LocalAchievementWitnessRecord row, bool classicDraft)
     {
         if (row == null || row.Sequence < 0 || row.ResolutionId < 0 || row.CastId < 0 || row.AttackId < 0
             || row.EntityId < 0 || row.Incarnation < 0 || row.Turn < 0 || row.Value < 0 || row.EntityIds == null || row.BaseCardIds == null
@@ -672,7 +700,7 @@ public sealed partial class LocalProfile
                 && row.EntityId == 0 && row.Incarnation == 0 && row.Turn == 0 && row.Value == 0 && noText && noEntities
                 && row.BaseCardIds.Count > 0;
             case "Career": return row.Sequence == 0 && row.ResolutionId == 0 && row.CastId == 0 && row.AttackId == 0
-                && row.EntityId == 0 && row.Incarnation == 0 && row.Turn == 0 && row.Value > 0 && noEntities && noCards
+                && row.EntityId == 0 && row.Incarnation == 0 && row.Turn == 0 && row.Value > 0 && noEntities && (noCards || classicDraft)
                 && (row.Identity == null || ValidName(row.Identity, 128));
             case "Threshold": return row.Sequence > 0 && row.Value > 0 && row.ResolutionId == 0 && row.CastId == 0
                 && row.AttackId == 0 && row.EntityId == 0 && row.Incarnation == 0 && row.Turn == 0 && noText && noEntities && noCards;
@@ -682,7 +710,9 @@ public sealed partial class LocalProfile
 
     private static bool ValidAchievementWitness(string id, LocalAchievementWitnessRecord row)
     {
-        if (!ValidWitness(row) || row.Kind != ExpectedWitnessKind(id)) return false;
+        bool classicDraft = id == "arena-classic-old-school";
+        if (!ValidWitness(row, classicDraft) || row.Kind != ExpectedWitnessKind(id)) return false;
+        if (classicDraft) return ValidClassicDraftWitness(row);
         if (id == "arena-regular-three-of-a-kind") return row.Value == 3 && ValidAchievementCardId(row.Identity);
         if (id == "the-complete-works") return row.Value == AchievementCollectionRosterVersion
             && AchievementExpansionRosterKeys.Contains(row.Identity, StringComparer.Ordinal);

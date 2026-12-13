@@ -218,14 +218,14 @@ internal static class ArenaMatchChecks
         byte[] before = File.ReadAllBytes(path);
         int attempts = 0, refreshes = 0;
         var errors = new List<Exception>();
-        var routes = new List<bool>();
+        var routes = new List<ArenaMode?>();
         var saveError = new IOException("HUB acknowledgement injected");
         bool AcknowledgeAndRoute(string matchId) => LocalRewardRoute.TryAcknowledgeAndRoute(flow, matchId, () => {
             attempts++;
             NativeUIProjection.AcknowledgeAndRefreshCore(profile, matchId, () => refreshes++, out _);
         }, errors.Add, routeToArena => {
             Check(profile.PendingRewardPresentation == null && flow.Phase == LocalResultsPhase.RouteChoice
-                && (!routeToArena || profile.ArenaRun.Phase == ArenaPhase.RewardPending), "navigation follows the saved acknowledgement");
+                && (!routeToArena.HasValue || profile.ArenaRun.Phase == ArenaPhase.RewardPending), "navigation follows the saved acknowledgement");
             routes.Add(routeToArena);
             Check(flow.Complete(matchId, token, LocalResultsPhase.RouteChoice), "HUB route completes");
         });
@@ -240,7 +240,8 @@ internal static class ArenaMatchChecks
             "failed save reports an error, preserves the pending receipt and skips navigation");
 
         Check(AcknowledgeAndRoute(match.Id) && !AcknowledgeAndRoute(match.Id)
-            && attempts == 2 && refreshes == 1 && errors.Count == 1 && routes.SequenceEqual(new[] { arena }),
+            && attempts == 2 && refreshes == 1 && errors.Count == 1
+            && routes.SequenceEqual(new[] { arena ? profile.ArenaRun.Mode : (ArenaMode?)null }),
             "HUB retry navigates exactly once to " + (arena ? "DRAFT" : "TOURNAMENT"));
     }
 

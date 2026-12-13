@@ -512,7 +512,7 @@ internal static class NativeResultsUI
     internal static void BoxesCompleted()
     { if (flow.Receipt != null) flow.Complete(flow.Receipt.MatchId, flow.Generation, LocalResultsPhase.Boxes); }
     internal static void PresentNoItems(Func<Action, bool> showPopup, Action continued) => flow.PresentNoItems(showPopup, continued);
-    internal static bool TryAcknowledgeAndRoute(string match, Action acknowledge, Action<Exception> onSaveError, Action<bool> navigate) =>
+    internal static bool TryAcknowledgeAndRoute(string match, Action acknowledge, Action<Exception> onSaveError, Action<ArenaMode?> navigate) =>
         LocalRewardRoute.TryAcknowledgeAndRoute(flow, match, acknowledge, onSaveError, navigate);
 
     internal static void RouteCompleted(string match)
@@ -550,7 +550,7 @@ internal static class LocalRewardRoute
 {
     // A save failure is handled by the retry UI and leaves this receipt ready for another attempt.
     internal static bool TryAcknowledgeAndRoute(LocalResultsFlow flow, string match, Action acknowledge,
-        Action<Exception> onSaveError, Action<bool> navigate)
+        Action<Exception> onSaveError, Action<ArenaMode?> navigate)
     {
         var receipt = flow.Receipt;
         if (receipt == null || receipt.MatchId != match || !flow.CanAcknowledge) return false;
@@ -562,7 +562,7 @@ internal static class LocalRewardRoute
             return true;
         }
         if (flow.Acknowledge(match, generation) && flow.Complete(match, generation, LocalResultsPhase.Acknowledged))
-            navigate(receipt.Arena);
+            navigate(receipt.Arena ? receipt.ArenaMode : (ArenaMode?)null);
         return true;
     }
 }

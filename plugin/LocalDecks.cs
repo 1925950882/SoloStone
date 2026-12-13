@@ -47,12 +47,14 @@ public sealed class LocalDeck
     public List<string> CardIds => cards.ToList();
     internal bool IsClassic { get; }
     internal bool IsWild { get; }
+    internal bool Drafted { get; }
     internal LocalDeck(string id, string name, string hero, string opponent, string strategy, DeckStyle style,
-        string[] pairs, string[] singles = null, string source = null, bool classic = false, bool wild = false)
+        string[] pairs, string[] singles = null, string source = null, bool classic = false, bool wild = false, bool drafted = false)
     {
         Id = id; Name = name; Hero = hero; Opponent = opponent; Strategy = strategy; Style = style; Source = source;
         IsClassic = classic;
         IsWild = wild;
+        Drafted = drafted;
         cards = pairs.SelectMany(card => new[] { card, card }).Concat(singles ?? new string[0]).ToArray();
         LocalDecks.ValidateFabled(cards);
     }
@@ -71,7 +73,7 @@ public sealed class LocalDeck
         if (!IsClassic && result.Any(c => Cards.IsFormatLegal(c, SabberStoneCore.Enums.FormatType.FT_CLASSIC)))
             throw new InvalidOperationException("Mixed Classic deck: " + Id);
         SabberStoneCore.Actions.DeckbuildingRules.Validate(cards, sideboards,
-            IsClassic ? SabberStoneCore.Enums.FormatType.FT_CLASSIC : SabberStoneCore.Enums.FormatType.FT_WILD);
+            IsClassic ? SabberStoneCore.Enums.FormatType.FT_CLASSIC : SabberStoneCore.Enums.FormatType.FT_WILD, drafted: Drafted);
 #endif
         return result;
     }
@@ -1302,8 +1304,8 @@ public static class LocalDecks
     // Arena (#6): the drafted deck of the run being played, served by its "arena:<run id>" key until the next Arena match replaces it.
     // It is a run-scoped snapshot, never a library, loaner or saved deck, so no ownership or copy-limit rule applies to it.
     internal static LocalDeck ArenaDeck;
-    internal static LocalDeck ArenaDeckFor(string deckKey, string hero, IEnumerable<string> cardIds) => new LocalDeck(deckKey,
-        "Arena Deck", hero, "Arena opponent", "Arena drafted deck", DeckStyle.Value, new string[0], cardIds.ToArray());
+    internal static LocalDeck ArenaDeckFor(string deckKey, string hero, IEnumerable<string> cardIds, bool classic = false) => new LocalDeck(deckKey,
+        "Arena Deck", hero, "Arena opponent", "Arena drafted deck", DeckStyle.Value, new string[0], cardIds.ToArray(), classic: classic, drafted: true);
     public static LocalDeck Get(string id) => ArenaDeck != null && ArenaDeck.Id == id ? ArenaDeck : ClassicStarters.Concat(All).Concat(TestLoaners).Concat(TestOpponents).Concat(PlayerStarterDecks).Concat(NpcDecks).SingleOrDefault(d => d.Id == id)
         ?? External(id) ?? throw new InvalidOperationException("Unknown local deck: " + id);
     // Stable identity wins; catalogue order retains ownership of ambiguous legacy display-name aliases.

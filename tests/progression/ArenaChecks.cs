@@ -541,8 +541,8 @@ internal static class ArenaChecks
                 && run.Deck.SequenceEqual(after.ArenaRun.Deck) && receipt.RulesVersion == 1
                 && receipt.RunId == after.ArenaReceipts.Single().RunId, "V20 upgrade keeps the legacy v1 run and receipt");
         }
-        Check(Read(v20Path).Version == LocalProfile.SaveVersion && LocalProfile.SaveVersion == 21,
-            "opening a V20 Arena profile writes V21");
+        Check(Read(v20Path).Version == LocalProfile.SaveVersion && LocalProfile.SaveVersion >= 21,
+            "opening a V20 Arena profile writes the current schema version above V20");
         Check(v20.SequenceEqual(File.ReadAllBytes(v20Path + ".v20.bak")), "V20 Arena upgrade keeps a byte-exact rollback backup");
     }
 

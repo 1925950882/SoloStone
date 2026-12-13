@@ -54,7 +54,16 @@ namespace SabberStoneCore.Model
             if (card == null) return false;
             // The engine also uses IsQuest to run Storm the Gates, which is printed as a Sidequest.
             // Stormwind Questlines carry tag 1725 without QUEST (462).
-            if (card[GameTag.QUEST] > 0 || card[Questline] > 0) return true;
+            return card[GameTag.QUEST] > 0 || AlwaysBannedExceptQuest(card);
+        }
+
+        /// <summary>May a true Quest lead an explicitly curated Arena package? All other bans still apply.</summary>
+        public static bool CuratedQuestAllowed(Card card) =>
+            card != null && card[GameTag.QUEST] > 0 && !AlwaysBannedExceptQuest(card) && Group(card) == Groups.None;
+
+        private static bool AlwaysBannedExceptQuest(Card card)
+        {
+            if (card[Questline] > 0) return true;
             if (card[OldGod] > 0 || card[Titan] > 0) return true;
             if (FabledRules.IsFabled(card.Id) || FabledRules.IsCompanion(card.Id)) return true;
             if (card[GameTag.COST_BLOOD] + card[GameTag.COST_FROST] + card[GameTag.COST_UNHOLY] >= 3) return true;

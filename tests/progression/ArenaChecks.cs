@@ -52,7 +52,7 @@ internal static class ArenaChecks
             Unchanged(profile, path, () => service.Begin(""), "empty request");
             Ok(service.Begin("entry-1")); runId = service.View().RunId;
             Check(profile.Gold == 850 && service.View().Phase == ArenaPhase.ChoosingHero && service.View().MaxSlot == 27
-                && profile.ArenaRun.RulesVersion == 2, "entry cost, phase and v2 limits");
+                && profile.ArenaRun.RulesVersion == 3, "entry cost, phase and v3 limits");
             var bytes = File.ReadAllBytes(path);
             Ok(service.Begin("entry-1")); Check(bytes.SequenceEqual(File.ReadAllBytes(path)), "retry entry no write");
             Unchanged(profile, path, () => service.Begin("entry-2"), "second active run");
@@ -121,10 +121,10 @@ internal static class ArenaChecks
             Unchanged(profile, path, () => service.Begin("entry-1"), "pruned entry id stays spent");
         }
         RetireAfterPackage(root); PackageTamper(root);
-        Gates(root); Settlement(root); Compatibility(root); SaveVersion(root); PreBumpFixture(root); V2SaveVersion(root); LegacyDraft(root); Registry(root); Bot();
+        Gates(root); Settlement(root); Compatibility(root); SaveVersion(root); PreBumpFixture(root); V2SaveVersion(root); LegacyDraft(root); PackageResume(root); Registry(root); Bot();
         StoredHistory(root); Premiums(root);
         ArenaMatchChecks.Run(root);
-        Console.WriteLine("PASS Arena: deterministic draft, restart/retries, atomic rewards, tamper rejection, V15/V20 upgrades, V21 Arena v2 saves, NPC drafter");
+        Console.WriteLine("PASS Arena: deterministic draft, restart/retries, atomic rewards, tamper rejection, V15/V20 upgrades, V21 Arena v2/v3 saves, NPC drafter");
     }
 
     private static void RetireAfterPackage(string root)
@@ -204,20 +204,33 @@ internal static class ArenaChecks
         var rules = DraftRules.Arena();
         var activeIds = new HashSet<string>(LocalCardCatalog.ActivePoolIds(), StringComparer.Ordinal);
         var groups = rules.LegendaryGroups.ToArray();
+        var questLeaders = new[] { "TLC_229", "TLC_426", "TLC_830", "TLC_239", "TLC_433" };
+        var targetedLeaders = new[] { "CORE_OG_044", "TLC_836", "CAP_106", "TLC_426", "TLC_830", "TLC_110", "TLC_229", "CATA_458", "CORE_EX1_012" };
         using (var stream = typeof(DraftRules).Assembly.GetManifestResourceStream("SoloStone.Arena.legendary-groups-v1.json"))
         using (var source = System.Text.Json.JsonDocument.Parse(stream!))
         {
             var rows = source.RootElement.GetProperty("groups").EnumerateArray().ToArray();
-            var missingGroups = rows.Select(row => row.GetProperty("legendary").GetString()).Except(groups.Select(group => group.Legendary));
-            Check(rows.Length == 124 && groups.Length == 124, "all 124 groups are live. Missing: " + string.Join(", ", missingGroups));
+            var missingGroups = rows.Select(row => row.GetProperty("legendary").GetString()).Where(id => rules.GroupFor(id) == null).ToArray();
+            Check(rows.Length == 124 && groups.Length == 124 && missingGroups.Length == 0,
+                "all 124 groups resolve via GroupFor. Missing: " + string.Join(", ", missingGroups));
         }
         Check(groups.Select(group => group.Hero).Distinct().Count() == 12, "curated groups cover all eleven heroes and Neutral");
+        Check(targetedLeaders.All(id => rules.GroupFor(id) != null), "all nine build-around leaders are live");
+        Check(groups.Where(group => Cards.FromId(group.Legendary)[GameTag.QUEST] > 0).Select(group => group.Legendary)
+            .ToHashSet(StringComparer.Ordinal).SetEquals(questLeaders), "exactly five curated Quest leaders");
+        foreach (string id in questLeaders)
+        {
+            var questCard = Cards.FromId(id);
+            Check(!rules.Eligible(questCard) && GenerationBans.Banned(questCard), "Quest is still banned from ordinary picks and generation: " + id);
+            Check(rules.GroupFor(id).Cards.Select(Cards.FromId).All(rules.Eligible), "all three Quest companions are eligible: " + id);
+        }
         foreach (var group in groups)
         {
             var cards = new[] { group.Legendary }.Concat(group.Cards).Select(Cards.FromId).ToArray();
-            Check(cards.Length == 4 && cards.Distinct().Count() == 4 && cards[0].Rarity == Rarity.LEGENDARY
-                && cards.Skip(1).All(card => card.Rarity != Rarity.LEGENDARY)
-                && cards.All(card => activeIds.Contains(card.Id) && LocalCardCatalog.IsStandard(card) && rules.Eligible(card)),
+            Check(cards.Length == 4 && cards.Select(card => card.Id).Distinct().Count() == 4 && cards[0].Rarity == Rarity.LEGENDARY
+                && (questLeaders.Contains(group.Legendary) || rules.Eligible(cards[0]))
+                && cards.Skip(1).All(card => card.Rarity != Rarity.LEGENDARY && rules.Eligible(card))
+                && cards.All(card => activeIds.Contains(card.Id) && LocalCardCatalog.IsStandard(card)),
                 "eligible legendary and three distinct nonlegendary supports: " + group.Legendary);
             foreach (string hero in group.Hero == null ? rules.Heroes : new[] { group.Hero })
             {
@@ -253,14 +266,14 @@ internal static class ArenaChecks
             Check(!rules.Eligible(card), "excluded metadata " + card.Id);
         // #481: the retail-banned groups (quests, Fabled, Old Gods, Titans, three-rune, hard-coded wiki ids) and the
         // conditional groups (Imbue consumers, Herald including Herald-group Colossals, C'Thun, Galakrond, Invoke)
-        // never enter an Arena draft. Sidequests and standalone Colossal minions stay draftable.
+        // stay out of the ordinary pool. Sidequests and standalone Colossal minions stay draftable.
         Check(new[] { "EDR_800", "END_000", "CATA_722", "CATA_530", "CATA_190h", "CATA_150", "TIME_852", "TLC_446", "CATA_EVENT_110", "DRG_099" }
             .All(id => !rules.Eligible(Cards.FromId(id))), "retail-banned groups and Herald Colossals are not draftable");
         Check(!SabberStoneCore.Model.GenerationBans.DraftExcluded(Cards.FromId("DRG_008"))
             && rules.Eligible(Cards.FromId("TLC_EVENT_400")), "sidequests are not banned from drafts");
         Check(rules.Eligible(Cards.FromId("CATA_139")) && rules.Eligible(Cards.FromId("CATA_488")),
             "standalone Colossal minions stay draftable");
-        Check(!rules.Pool.Any(card => SabberStoneCore.Model.GenerationBans.Banned(card)), "the Arena pool holds no banned-group card");
+        Check(!rules.Pool.Any(card => GenerationBans.Banned(card)), "the Arena pool holds no banned-group card");
         Check(rules.Eligible(Cards.FromId("EDR_001")) && rules.Eligible(Cards.FromId("CATA_452")),
             "ordinary Standard minions and spells stay draftable");
         // denyIds that do not exist in this engine are dead entries (reported by name below, never silently passing as "excluded").
@@ -292,6 +305,7 @@ internal static class ArenaChecks
             foreach (var card in found) Check(!rules.Eligible(card), "heuristic excludes " + heuristic.Item1 + " " + card.Id);
         }
         int runeOffers = 0;
+        var offeredQuests = new HashSet<string>(StringComparer.Ordinal);
         for (int seed = 0; seed < 200; seed++) {
             var heroes = rules.HeroOffers(seed);
             Check(heroes.Count == 3 && heroes.Distinct().Count() == 3 && heroes.SequenceEqual(rules.HeroOffers(seed)), "hero offers");
@@ -302,8 +316,12 @@ internal static class ArenaChecks
                 Check(offers.Count == 3 && offers.Distinct().Count() == 3 && offers.SequenceEqual(rules.Offers(seed, slot, hero, deck)), "card offers");
                 foreach (string id in offers) {
                     var card = Cards.FromId(id);
-                    Check(rules.Eligible(card) && activeIds.Contains(id)
+                    Check((rules.Eligible(card) || slot == 1 && questLeaders.Contains(id)) && activeIds.Contains(id)
                         && LocalDecks.IsAllowedInDeck(card, LocalDecks.HeroClass(hero)), "active class offer " + id);
+                    if (card[GameTag.QUEST] > 0) {
+                        Check(slot == 1, "Quests appear only in the first pick: " + id);
+                        offeredQuests.Add(id);
+                    }
                     Check((card.Rarity == Rarity.LEGENDARY) == (slot == 1), "legendary slot");
                     var package = slot == 1 ? rules.PackageFor(id) : Array.Empty<string>();
                     if (slot == 1)
@@ -319,8 +337,9 @@ internal static class ArenaChecks
                 deck.Add(pick);
                 if (slot == 1) deck.AddRange(rules.PackageFor(pick));
             }
-            Check(deck.Count == 30, "v2 offer loop drafts 30 cards");
+            Check(deck.Count == 30, "offer loop drafts 30 cards");
         }
+        Check(offeredQuests.SetEquals(questLeaders), "every curated Quest is offered at pick one");
         Check(runeOffers > 100, "rune test exercised requirements");
     }
 
@@ -555,23 +574,68 @@ internal static class ArenaChecks
         Ok(service.Begin("v21")); Ok(service.Choose(0, 0));
         string runId = service.View().RunId;
 
-        LocalProfileData ReadAboveV20(string state)
+        LocalProfileData ReadV21(string state)
         {
             var saved = Read(path);
-            Check(saved.Version == LocalProfile.SaveVersion && saved.Version > 20, state + " is rejected by the V20 schema gate");
+            Check(saved.Version == LocalProfile.SaveVersion && saved.Version >= 21, state + " is rejected by the V20 schema gate");
             return saved;
         }
 
-        var draft = ReadAboveV20("active draft");
-        Check(draft.ArenaRun.Phase == ArenaPhase.Drafting && draft.ArenaRun.RulesVersion == 2, "active draft persists Arena v2 rules");
+        var draft = ReadV21("active draft");
+        Check(draft.ArenaRun.Phase == ArenaPhase.Drafting && draft.ArenaRun.RulesVersion == DraftRules.CurrentVersion, "active draft persists current Arena rules");
         Ok(service.Retire());
-        var chest = ReadAboveV20("pending chest");
-        Check(chest.ArenaRun.Phase == ArenaPhase.RewardPending && chest.ArenaRun.RulesVersion == 2
-            && chest.ArenaRun.Reward.RunId == runId, "pending chest persists Arena v2 rules");
+        var chest = ReadV21("pending chest");
+        Check(chest.ArenaRun.Phase == ArenaPhase.RewardPending && chest.ArenaRun.RulesVersion == DraftRules.CurrentVersion
+            && chest.ArenaRun.Reward.RunId == runId, "pending chest persists current Arena rules");
         Ok(service.AcknowledgeReward(runId));
-        var claimed = ReadAboveV20("claimed receipt");
+        var claimed = ReadV21("claimed receipt");
         var receipt = claimed.ArenaReceipts.Single();
-        Check(claimed.ArenaRun == null && receipt.RunId == runId && receipt.RulesVersion == 2, "claimed receipt persists Arena v2 rules");
+        Check(claimed.ArenaRun == null && receipt.RunId == runId && receipt.RulesVersion == DraftRules.CurrentVersion, "claimed receipt persists current Arena rules");
+    }
+
+    private static void PackageResume(string root)
+    {
+        using var table = typeof(DraftRules).Assembly.GetManifestResourceStream("SoloStone.Arena.legendary-groups-v1.json");
+        Check(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(table)) ==
+            "00758952DFB7D2B1391E4E117D33D190ECFF2B4B40673D1075F6DAE94997EBC4", "pin the current curated table and v2 replacements");
+        // Captured from 2eb0433a. This seed offers the v2 Druid leader that v3 replaced with Restore the Wild.
+        const int seed = 21;
+        const string hero = "HERO_06", leader = "TLC_257";
+        var rules = DraftRules.Arena(2);
+        string path = Path.Combine(root, "arena-v2-resume.xml");
+        using (var profile = new LocalProfile(path))
+        {
+            Fund(profile);
+            Ok(new ArenaService(profile, () => true).Begin("v2-resume"));
+            profile.CommitChange(next => {
+                var run = next.ArenaRun;
+                run.Seed = seed;
+                run.RulesVersion = 2;
+                run.HeroOffers = rules.HeroOffers(seed).ToList();
+                return true;
+            });
+        }
+        var trace = new List<string>();
+        // Reload across every boundary, including the pending package and completed deck.
+        for (int slot = 0; slot <= rules.MaxSlot + 1; slot++)
+        {
+            using var profile = new LocalProfile(path);
+            var service = new ArenaService(profile, () => true);
+            var view = service.View();
+            Check(profile.ArenaRun.RulesVersion == 2, "resuming never upgrades the draft");
+            if (slot > rules.MaxSlot) {
+                Check(view.Phase == ArenaPhase.Ready && view.Deck.Count == rules.DeckSize, "v2 ready");
+                break;
+            }
+            trace.Add(string.Join(",", slot == 0 ? view.HeroOffers : view.Offers));
+            int index = slot == 0 ? view.HeroOffers.ToList().IndexOf(hero)
+                : slot == 1 ? view.Offers.ToList().IndexOf(leader) : slot == 2 ? 1 : 0;
+            Check(index >= 0, "v2 preserves the canonical hero and package offers");
+            if (slot == 1) trace.Add(string.Join(",", view.OfferPackages[index]));
+            Ok(service.Choose(slot, index));
+        }
+        Check(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", trace)))) ==
+            "415B0EFC4A41F362F5A2087E4F27C2399662248F2E8D09CC551FE5BE0E4EC3B7", "v2 resumes the canonical hero, package and all 26 subsequent offers");
     }
 
     private static void LegacyDraft(string root)
@@ -579,6 +643,7 @@ internal static class ArenaChecks
         string source = Path.Combine(AppContext.BaseDirectory, "profile-fixtures", "v15-arena-566bc92.xml");
         var fixture = Read(source);
         var rules = DraftRules.Arena(1);
+        Check(!rules.Pool.Any(card => GenerationBans.Banned(card)), "legacy v1 pool excludes all banned groups");
         string path = Path.Combine(root, "arena-v1-mid-draft.xml");
         // Seed an old save's run before and after the legendary pick, with its stored offers.
         foreach (int picks in new[] { 0, 12 })
@@ -601,7 +666,10 @@ internal static class ArenaChecks
             var view = service.View();
             Check(view.Slot == picks + 1 && view.MaxSlot == 30 && view.OfferPackages.Count == 0
                 && view.Offers.SequenceEqual(fixture.ArenaRun.Picks[picks].Offers), "legacy mid-draft resumes the exact offer");
-            while (view.Phase == ArenaPhase.Drafting) { view = service.Choose(view.Slot, 0); Ok(view); }
+            while (view.Phase == ArenaPhase.Drafting) {
+                Check(view.Offers.All(id => Cards.FromId(id)[GameTag.QUEST] == 0), "legacy v1 never offers a Quest");
+                view = service.Choose(view.Slot, 0); Ok(view);
+            }
             Check(view.Phase == ArenaPhase.Ready && view.Slot == rules.MaxSlot && view.Deck.Count == rules.DeckSize
                 && resumed.ArenaRun.Picks.Count == 30 && resumed.ArenaRun.Picks.All(pick => pick.PackageCards.Count == 0)
                 && !File.ReadAllText(path).Contains("PackageCards"), "legacy draft completes with 30 single-card picks");
@@ -805,8 +873,72 @@ internal static class ArenaChecks
         Console.WriteLine($"PASS Arena NPC drafts (100 paired seeds): skill 1 quality {high/100:F4}, synergy {highSynergy/100:F4}; skill 0 quality {low/100:F4}, synergy {lowSynergy/100:F4}");
     }
 
+    private static void BuildArounds()
+    {
+        Func<Card, int> Fit(string id, params string[] deck) => DraftRules.Support(id, deck.Select(Cards.FromId));
+        var choose = Fit("CORE_OG_044");
+        Check(choose(Cards.FromId("CORE_EX1_154")) == 3 && choose(Cards.FromId("CORE_OG_044")) < 3,
+            "a Choose One payoff is not itself a Choose One play");
+        Check(Fit("TLC_836")(Cards.FromId("CORE_EX1_509")) == 3 && Fit("TLC_836")(Cards.FromId("CORE_EX1_154")) == 0,
+            "Niri needs a one-cost card");
+        var amalgam = Cards.FromId("DINO_435");
+        Check(Fit("CAP_106")(Cards.FromId("CAP_102")) == 3 && Fit("CAP_106")(Cards.FromId("CORE_EX1_509")) == 0
+            && amalgam.IsRace(Race.PIRATE) && Fit("CAP_106")(amalgam) == 0 && DraftRules.FitsEsho(amalgam),
+            "Crowley counts Cannoneer spells and specific Pirates, Esho allows Amalgams");
+        Check(Fit("TLC_426")(Cards.FromId("CORE_EX1_509")) == 3 && Fit("TLC_426")(Cards.FromId("CORE_EX1_154")) == 0,
+            "unrelated spells do not advance the Murloc quest");
+        var murloc = Cards.FromId("CORE_EX1_509");
+        Check(Fit("TLC_229")(murloc) == 3 && Fit("TLC_229", murloc.Id)(murloc) == 0, "favor missing types");
+        var beast = DraftRules.Arena().Pool.First(c => c.IsRace(Race.BEAST) && c.ATK == 3);
+        Check(Fit("TLC_830")(beast) == 3 && Fit("TLC_830", beast.Id)(beast) == 2 && Fit("TLC_830", beast.Id, beast.Id)(beast) == 1, "favor missing Attack values");
+        Check(Fit("CATA_458")(Cards.FromId("CORE_EX1_154")) == 3 && Fit("CORE_EX1_012")(Cards.FromId("CAP_102")) == 0,
+            "Spell Damage favors scaling damage spells");
+    }
+
+    private static void BuildAroundDrafts()
+    {
+        var rules = DraftRules.Arena();
+        var esho = rules.GroupFor("TLC_110");
+        bool sawPivot = false;
+        foreach (var hero in rules.Heroes)
+        {
+            var deck = new List<string> { esho.Legendary };
+            deck.AddRange(esho.Cards);
+            for (int slot = 2; slot <= rules.MaxSlot; slot++)
+            {
+                var choices = rules.Offers(7201, slot, hero, deck).Select(Cards.FromId).ToArray();
+                Check(choices.Any(DraftRules.FitsEsho), "Esho has a compatible choice for " + hero + " at " + slot);
+                sawPivot |= choices.Any(c => !DraftRules.FitsEsho(c));
+                deck.Add(DraftBot.Pick(7201, slot, choices, deck.Select(Cards.FromId).ToArray(), esho, 0).Id);
+            }
+            Check(Card.MinionsShareRace(deck.Skip(1).Select(Cards.FromId)), "Esho is active after a low-skill draft");
+        }
+        Check(sawPivot, "Esho leaves alternatives");
+        var pivot = new[] { esho.Legendary }.Concat(esho.Cards).Append("CORE_EX1_509").Select(Cards.FromId);
+        Check(DraftRules.Support(esho.Legendary, pivot)(Cards.FromId(esho.Cards[0])) == 0,
+            "a different tribe releases the Esho restriction");
+
+        var ladder = rules.GroupFor("TLC_830");
+        int complete = 0;
+        for (int seed = 0; seed < 24; seed++)
+        {
+            var deck = new List<string> { ladder.Legendary };
+            deck.AddRange(ladder.Cards);
+            for (int slot = 2; slot <= rules.MaxSlot; slot++)
+            {
+                var choices = rules.Offers(seed, slot, ladder.Hero, deck).Select(Cards.FromId).ToArray();
+                deck.Add(DraftBot.Pick(seed, slot, choices, deck.Select(Cards.FromId).ToArray(), ladder, 0.75).Id);
+            }
+            var attacks = deck.Select(Cards.FromId).Where(c => c.IsRace(Race.BEAST)).Select(c => c.ATK).ToHashSet();
+            if (new[] { 1, 3, 5, 7 }.All(attacks.Contains)) complete++;
+        }
+        Check(complete >= 18, "Beast Ladder covers all printed Attack values in " + complete + "/24 drafts");
+    }
+
     private static void SynergyNudge()
     {
+        BuildArounds();
+        BuildAroundDrafts();
         var rules = DraftRules.Arena();
         var legacy = DraftRules.Arena(1);
         var baseline = DraftRules.WithPool(rules.Pool, DraftRules.CurrentVersion, synergyNudge: false);
@@ -849,7 +981,7 @@ internal static class ArenaChecks
         var tribeLateDeck = tribeEarlyDeck.Concat(Enumerable.Repeat(filler, 25)).ToArray();
         var kwEarlyDeck = new[] { keywordGroup.Legendary }.Concat(keywordGroup.Cards).ToArray();
 
-        // Determinism on v2 nudged offers.
+        // Determinism on nudged offers.
         for (int seed = 0; seed < 30; seed++) {
             var first = rules.Offers(seed, 2, narrowTribeGroup.Hero, tribeEarlyDeck);
             var second = rules.Offers(seed, 2, narrowTribeGroup.Hero, tribeEarlyDeck);

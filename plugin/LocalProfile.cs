@@ -604,7 +604,7 @@ public sealed partial class LocalProfile : IDisposable
     // V18: Dungeon Run pet XP changes the totals the V17 reader validates against match receipts.
     // V19: Classic play preferences and match modes are unreadable by the V18 release.
     // V20: HiddenLoaners may hold Classic starter keys ("classic-*"), which the V19 release rejects on load.
-    // V21: Arena v2 runs and claimed receipts persist RulesVersion = 2, which the V20 release rejects on load.
+    // V21: Arena v2/v3 runs and claimed receipts persist their rules version, which the V20 reader rejects on load.
     // V22: Wild play preferences, ladder state, match modes and versioned Wild pack pools, which the V21 release cannot
     // read. Every V21 save upgrades with a .v21.bak backup, and the launcher will not roll back to V21 over a V22 save.
     private const int CurrentVersion = 22;

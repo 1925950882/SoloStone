@@ -414,24 +414,28 @@ internal static class ArenaMatchChecks
 
     private static void Decks()
     {
-        string json = ArenaDeckGenerator.Json();
-        Check(json == ArenaDeckGenerator.Json(), "generator is deterministic");
+        var rows = ArenaDeckGenerator.Decks();
+        string json = ArenaDeckGenerator.Json(rows);
+        Check(json == ArenaDeckGenerator.Json(ArenaDeckGenerator.Decks()), "generator is deterministic");
         string repo = RepoRoot.Find("data/npc/arena-decks-v1.json") ?? throw new Exception("ArenaMatch: data/npc/arena-decks-v1.json not found");
         Check(File.ReadAllBytes(Path.Combine(repo, "data/npc/arena-decks-v1.json")).SequenceEqual(new System.Text.UTF8Encoding(false).GetBytes(json)),
             "data/npc/arena-decks-v1.json is stale: regenerate with ProgressionTests --gen-arena-decks data/npc/arena-decks-v1.json");
-        var rows = ArenaDeckGenerator.Decks(); var rules = DraftRules.Arena();
+        var rules = DraftRules.Arena();
         Check(rows.Count == ArenaDeckGenerator.DeckCount && rows.Select(r => r.Id).Distinct().Count() == rows.Count && rows.Select(r => r.Seed).Distinct().Count() == rows.Count, "200 distinct decks");
         foreach (var row in rows) {
             var ids = row.Cards.SelectMany(card => Enumerable.Repeat(card.Key, card.Value)).ToList();
             var regularPicks = ids.ToList();
-            Check(row.RulesVersion == 2 && (row.Group.Hero == null || row.Group.Hero == row.Hero)
+            Check(row.RulesVersion == DraftRules.CurrentVersion && rules.GroupFor(row.Group.Legendary) == row.Group
+                && (row.Group.Hero == null || row.Group.Hero == row.Hero)
                 && new[] { row.Group.Legendary }.Concat(row.Group.Cards).All(regularPicks.Remove), "draft contains the entire curated group " + row.Id);
-            Check(regularPicks.Count == 26 && Math.Abs(regularPicks.Select(Cards.FromId)
+            var regularCards = regularPicks.Select(Cards.FromId).ToArray();
+            Check(regularCards.All(rules.Eligible), "regular picks exclude all banned cards " + row.Id);
+            Check(regularCards.Length == 26 && Math.Abs(regularCards
                 .Average(card => DraftBot.SynergyScore(card, row.Group.Synergy)) - row.Synergy) <= 0.00005,
                 "draft synergy score matches its regular picks " + row.Id);
             var deck = LocalDecks.ArenaDeckFor("arena:test", row.Hero, ids);
             var built = deck.Build();
-            Check(ids.Count == 30 && built.Count == 30 && LocalDecks.PlayerHeroes.Contains(row.Hero) && built.All(card => card != null && card.Implemented && rules.Eligible(card)
+            Check(ids.Count == 30 && built.Count == 30 && LocalDecks.PlayerHeroes.Contains(row.Hero) && built.All(card => card != null && card.Implemented
                 && LocalDecks.IsAllowedInDeck(card, LocalDecks.HeroClass(row.Hero))), "deck loads " + row.Id);
             LocalDecks.ValidateRunes(built, LocalDecks.HeroClass(row.Hero));
             Check(built.All(card => card.Collectible && LocalCardCatalog.IsStandard(card) && card.Id != "GIL_213" && card.Id != "CFM_305"),

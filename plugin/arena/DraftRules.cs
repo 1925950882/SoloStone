@@ -46,8 +46,11 @@ public sealed record LegendaryGroup
 // Versioned inputs and stable integer draws keep every offer reproducible across runtimes and save reloads.
 public sealed class DraftRules
 {
-    public const int CurrentVersion = 2;
-    public static DraftRules Arena(int version = CurrentVersion) => version == CurrentVersion ? arena.Value : version == 1 ? legacy.Value
+    public const int CurrentVersion = 3;
+    // Keep the v2 random streams. A new support preference changes only decisions it influences.
+    internal int SeedVersion => Version == 3 ? 2 : Version;
+    private static readonly Lazy<DraftRules> packages = new Lazy<DraftRules>(() => new DraftRules(2));
+    public static DraftRules Arena(int version = CurrentVersion) => version == CurrentVersion ? arena.Value : version == 2 ? packages.Value : version == 1 ? legacy.Value
         : throw new InvalidOperationException("Unknown Arena rules version.");
     private static readonly Lazy<DraftRules> arena = new Lazy<DraftRules>(() => new DraftRules(CurrentVersion));
     private static readonly Lazy<DraftRules> legacy = new Lazy<DraftRules>(() => new DraftRules(1));
@@ -70,8 +73,9 @@ public sealed class DraftRules
     private readonly KeyValuePair<Rarity, int>[] rarities;
     private readonly HashSet<string> denyIds;
     private readonly int[][] rewards;
-    private readonly int synergyEarly, synergyLate;
+    private readonly int synergyEarly, synergyLate, beastCoverageChance;
     private readonly bool nudgeOn;
+    private readonly bool focusedSupport;
     // Built on the first offer only: reading the rules (View with no run, validation) never touches the card pool.
     private readonly Lazy<EngineCard[]> pool;
     private readonly Lazy<IReadOnlyDictionary<string, LegendaryGroup>> staticGroups;
@@ -81,16 +85,19 @@ public sealed class DraftRules
     // gives the same rules with the nudge switched off, the controlled baseline the statistical tests compare against.
     internal static DraftRules WithPool(IEnumerable<EngineCard> cards, int version = 1, bool synergyNudge = true) =>
         new DraftRules(version, cards.ToArray(), synergyNudge);
+    // Paired balance samples compare offer policies while holding the current curated groups fixed.
+    internal static DraftRules WithoutFocusedSupport() => new DraftRules(CurrentVersion, focusedSupport: false);
     // Called once with a message when an offer had to fall back (the plugin logs it); never throws.
     internal static Action<string> FallbackLog;
     internal static bool fallbackLogged;
     // Tests only: called with the offer position a fired synergy nudge placed its card at.
     internal static Action<int> NudgeTrace = null;
 
-    private DraftRules(int version, EngineCard[] poolOverride = null, bool synergyNudge = true)
+    private DraftRules(int version, EngineCard[] poolOverride = null, bool synergyNudge = true, bool focusedSupport = true)
     {
         Version = version;
-        nudgeOn = version == CurrentVersion && synergyNudge;
+        nudgeOn = version >= 2 && synergyNudge;
+        this.focusedSupport = version >= 3 && focusedSupport;
         using (var stream = typeof(DraftRules).Assembly.GetManifestResourceStream("SoloStone.Arena.arena-rules-v1.json"))
         {
             var root = EmbeddedJson.Object(EmbeddedJson.Read(stream));
@@ -103,6 +110,7 @@ public sealed class DraftRules
             var nudge = root.TryGetValue("synergyNudge", out object nudgeValue) && nudgeValue is JsonNode nudgeRow ? nudgeRow : null;
             if (nudge == null) throw new InvalidOperationException("Missing Arena rule: synergyNudge.");
             synergyEarly = Required(nudge, "earlyChance");
+            beastCoverageChance = Required(nudge, "beastCoverageChance");
             synergyLate = Required(nudge, "lateChance");
             SynergyEmergentThreshold = Required(nudge, "emergentThreshold");
             SynergyCopyDecayPercent = Required(nudge, "copyDecayPercent");
@@ -119,20 +127,24 @@ public sealed class DraftRules
             }).ToArray();
         }
         if (EntryGold <= 0 || DeckSize <= 0 || OfferSize < 2 || MaxWins <= 0 || MaxLosses <= 0
-            || LegendaryPackageSize >= DeckSize || version == CurrentVersion && LegendaryPackageSize != 3
+            || LegendaryPackageSize >= DeckSize || version >= 2 && LegendaryPackageSize != 3
             || ClassWeight <= 0 || heroes.Distinct().Count() != heroes.Length || heroes.Length < OfferSize
             || rarities.Length == 0 || rarities.Any(row => row.Value <= 0 || row.Key == Rarity.LEGENDARY)
             || rewards.Length != MaxWins + 1 || rewards.Any(row => row.Any(value => value < 0))
-            || synergyEarly < 0 || synergyEarly > 100 || synergyLate < 0 || synergyLate > synergyEarly
+            || beastCoverageChance < 0 || beastCoverageChance > 100 || synergyEarly < 0 || synergyEarly > 100 || synergyLate < 0 || synergyLate > synergyEarly
             || SynergyEmergentThreshold < 1 || SynergyCopyDecayPercent < 1 || SynergyCopyDecayPercent > 100)
             throw new InvalidOperationException("Invalid Arena rules.");
-        pool = new Lazy<EngineCard[]>(() => poolOverride ?? LocalCardCatalog.ActivePoolIds().Select(Cards.FromId).Where(LocalCardCatalog.IsStandard).Where(Eligible)
+        var activeCards = new Lazy<EngineCard[]>(() => poolOverride ?? LocalCardCatalog.ActivePoolIds()
+            .Select(Cards.FromId).Where(LocalCardCatalog.IsStandard).ToArray());
+        pool = new Lazy<EngineCard[]>(() => poolOverride ?? activeCards.Value.Where(Eligible)
             .OrderBy(card => card.Id, StringComparer.Ordinal).ToArray());
         staticGroups = new Lazy<IReadOnlyDictionary<string, LegendaryGroup>>(() => LegendaryPackageSize == 0
             ? new Dictionary<string, LegendaryGroup>() : LoadLegendaryGroups());
-        legendaryGroups = new Lazy<IReadOnlyDictionary<string, LegendaryGroup>>(EligibleGroups);
+        legendaryGroups = new Lazy<IReadOnlyDictionary<string, LegendaryGroup>>(() =>
+            EligibleGroups(Version >= 3 ? activeCards.Value : Array.Empty<EngineCard>()));
     }
 
+    // Keep the five original v2 groups available for saved packages and reproducible v2 offers.
     private IReadOnlyDictionary<string, LegendaryGroup> LoadLegendaryGroups()
     {
         using var stream = typeof(DraftRules).Assembly.GetManifestResourceStream("SoloStone.Arena.legendary-groups-v1.json")
@@ -142,10 +154,16 @@ public sealed class DraftRules
             throw new InvalidOperationException("Invalid Arena legendary groups version or size.");
 
         var groups = new Dictionary<string, LegendaryGroup>(StringComparer.Ordinal);
+        var v2Replacements = Version == 2 ? EmbeddedJson.Object(root["v2Replacements"]) : null;
         foreach (var value in EmbeddedJson.Array(root["groups"]))
         {
             var row = EmbeddedJson.Object(value);
             string legendary = EmbeddedJson.Text(row, "legendary");
+            if (v2Replacements != null && v2Replacements.TryGetValue(legendary, out var replacement))
+            {
+                row = EmbeddedJson.Object(replacement);
+                legendary = EmbeddedJson.Text(row, "legendary");
+            }
             string hero = EmbeddedJson.Text(row, "hero");
             string theme = EmbeddedJson.Text(row, "theme");
             var supports = EmbeddedJson.Array(row["cards"]).Cast<string>().ToList();
@@ -167,16 +185,18 @@ public sealed class DraftRules
         return groups;
     }
 
-    private IReadOnlyDictionary<string, LegendaryGroup> EligibleGroups()
+    private IReadOnlyDictionary<string, LegendaryGroup> EligibleGroups(EngineCard[] activeCards)
     {
         var groups = new Dictionary<string, LegendaryGroup>(StringComparer.Ordinal);
         if (staticGroups.Value.Count == 0) return groups;
         var eligible = Pool.ToDictionary(card => card.Id, StringComparer.Ordinal);
+        var quests = activeCards.Where(EligiblePackageLeader).ToDictionary(card => card.Id, StringComparer.Ordinal);
         foreach (var group in staticGroups.Value.Values)
         {
             // A card can rotate or lose eligibility. Drop the whole group from new offers.
-            if (!eligible.TryGetValue(group.Legendary, out var leader) || leader.Rarity != Rarity.LEGENDARY
-                || group.Cards.Any(id => !eligible.TryGetValue(id, out var card) || card.Rarity == Rarity.LEGENDARY)) continue;
+            if ((!eligible.TryGetValue(group.Legendary, out var leader) && !quests.TryGetValue(group.Legendary, out leader))
+                || leader.Rarity != Rarity.LEGENDARY
+                || group.Cards.Any(id => !eligible.TryGetValue(id, out var card) || card.Rarity == Rarity.LEGENDARY || !Eligible(card))) continue;
             var cards = new[] { leader }.Concat(group.Cards.Select(id => eligible[id])).ToArray();
             if (group.Hero == null ? cards.Any(card => WeightFor(card) != 1) : !LegalGroup(cards, group.Hero)) continue;
             groups.Add(group.Legendary, group);
@@ -201,16 +221,22 @@ public sealed class DraftRules
 
     public bool Eligible(EngineCard card)
     {
+        // #481: random draft and loot pools exclude every banned group, including Quests.
+        if (SabberStoneCore.Model.GenerationBans.DraftExcluded(card)) return false;
+        return EligibleArenaCard(card);
+    }
+
+    private bool EligiblePackageLeader(EngineCard card) =>
+        GenerationBans.CuratedQuestAllowed(card) && EligibleArenaCard(card);
+
+    private bool EligibleArenaCard(EngineCard card)
+    {
         if (card == null || !card.Collectible || !card.Implemented || denyIds.Contains(card.Id)
             || LocalDecks.FabledBundle(card.Id).Count != 0 || LocalDecks.IsFabledCompanion(card.Id)
             || card[(GameTag)2931] > 0 || card[(GameTag)997] > 0 || card[(GameTag)1048] > 0) return false;
 #if ENGINE_SOURCE
         if (SabberStoneCore.Actions.DeckbuildingRules.HasSideboard(card.Id)) return false;
 #endif
-        // #481: retail-banned groups (quests, Fabled, Old Gods, Titans, three-rune, the hard-coded wiki ids) and the
-        // conditional groups (Herald, Imbue, C'Thun, Galakrond/Invoke) never enter an Arena draft: no deck exists yet
-        // to unlock a conditional group. Standalone Colossal minions stay draftable.
-        if (SabberStoneCore.Model.GenerationBans.DraftExcluded(card)) return false;
         string text = card.Text ?? "";
         // Printed deck conditions have no single engine tag (highlander, parity, starting-deck replacements).
         string plain = System.Text.RegularExpressions.Regex.Replace(
@@ -280,7 +306,7 @@ public sealed class DraftRules
         var ids = deck.ToArray();
         if (!heroes.Contains(hero) || slot < 1 || slot > MaxSlot || ids.Length != (slot == 1 ? 0 : slot - 1 + LegendaryPackageSize))
             throw new InvalidOperationException("Invalid draft slot or hero.");
-        int decision = StableSeed.Derive(seed, Version, slot, Hash(hero), Hash(string.Join("|", ids)));
+        int decision = StableSeed.Derive(seed, SeedVersion, slot, Hash(hero), Hash(string.Join("|", ids)));
         if (slot == 1 && LegendaryPackageSize > 0) return GroupOffers(hero, decision);
         var heroClass = LocalDecks.HeroClass(hero);
         // Runes matter for Death Knight only; a drafted card a later card-data update no longer knows adds none instead of throwing.
@@ -313,6 +339,46 @@ public sealed class DraftRules
         return result.AsReadOnly();
     }
 
+    // Esho itself is no longer in the deck when its Battlecry checks the remaining minions.
+    internal static bool FitsEsho(EngineCard c) => c.Type != CardType.MINION || c.IsRace(Race.ELEMENTAL);
+
+    // Direct enablers outrank related cards. Null keeps the generic profile for flexible packages.
+    // These are draft-time estimates. Generated cards and in-game buffs may also advance a quest.
+    internal static Func<EngineCard, int> Support(string leader, IEnumerable<EngineCard> deck)
+    {
+        switch (leader)
+        {
+            case "CORE_OG_044":
+                return c => c.ChooseOne ? 3 : HasKeyword(c, c.Text ?? "", "Choose") ? 1 : 0;
+            case "TLC_836":
+                return c => c.Cost == 1 && (c.Type == CardType.MINION || c.Type == CardType.SPELL) ? 3 : 0;
+            case "CAP_106":
+                return c => (c.Text ?? "").Contains("Cannoneer") ? 3 : CardRaces(c).Contains(Race.PIRATE) ? 1 : 0;
+            case "TLC_426":
+                return c => c.IsRace(Race.MURLOC) ? 3 : (c.Text ?? "").Contains("Murloc") ? 1 : 0;
+            case "TLC_830":
+                // One copy often stays in the deck all game. Aim for two ways to draw each rung.
+                var counts = new Dictionary<int, int> { [1] = 0, [3] = 0, [5] = 0, [7] = 0 };
+                foreach (var card in deck.Where(c => c.IsRace(Race.BEAST)))
+                    if (counts.ContainsKey(card.ATK)) counts[card.ATK]++;
+                return c => !c.IsRace(Race.BEAST) ? 0
+                    : counts.TryGetValue(c.ATK, out int copies) ? Math.Max(1, 3 - copies) : 0;
+            case "TLC_110":
+                // If the player pivots, stop reserving a compatible choice.
+                if (deck.Skip(1).Any(c => !FitsEsho(c))) return c => 0;
+                return c => c.IsRace(Race.ELEMENTAL) ? 3 : FitsEsho(c) ? 1 : 0;
+            case "TLC_229":
+                var seen = new HashSet<Race>(deck.Where(c => c.Type == CardType.MINION).SelectMany(CardRaces));
+                return c => c.Type == CardType.MINION && (c.IsRace(Race.ALL) || CardRaces(c).Any(r => !seen.Contains(r))) ? 3 : 0;
+            case "CATA_458":
+            case "CORE_EX1_012":
+                return c => c.Type == CardType.SPELL && (c.Text ?? "").Contains("$")
+                    && c.Text.IndexOf("damage", StringComparison.OrdinalIgnoreCase) >= 0 ? 3 : 0;
+            default:
+                return null;
+        }
+    }
+
     // The synergy nudge (#504): on slots 2..MaxSlot one offer card can be drawn from the cards that fit the deck's
     // build instead of the plain rarity roll. The build is the Pick-1 legendary group's synergy plus the races and
     // build-around keywords the post-package picks have already stacked. It fires with a chance decaying from
@@ -325,9 +391,11 @@ public sealed class DraftRules
         var activeRaces = new List<Race>();
         var activeKeywords = new List<string>();
         CardType? activeCardType = null;
+        var support = focusedSupport && ids.Length > 0
+            ? Support(ids[0], ids.Select(KnownCard).Where(c => c != null)) : null;
         // Pick-1 anchor: what the curated group of the deck's legendary builds around. Minions never pass as the card
         // type — a minion bias would drag every offer against the draft curve.
-        if (ids.Length > 0 && staticGroups.Value.TryGetValue(ids[0], out var group))
+        if (support == null && ids.Length > 0 && staticGroups.Value.TryGetValue(ids[0], out var group))
         {
             activeRaces.AddRange(group.Synergy.Races.Where(race => race != Race.INVALID && race != Race.ALL));
             activeKeywords.AddRange(group.Synergy.Keywords.Where(keyword => keyword != "One"));
@@ -348,13 +416,19 @@ public sealed class DraftRules
             if (pair.Value >= SynergyEmergentThreshold && !activeRaces.Contains(pair.Key)) activeRaces.Add(pair.Key);
         foreach (var pair in keywordCounts)
             if (pair.Value >= SynergyEmergentThreshold && !activeKeywords.Contains(pair.Key)) activeKeywords.Add(pair.Key);
-        if (activeRaces.Count == 0 && activeKeywords.Count == 0 && !activeCardType.HasValue) return null;
+        if (support == null && activeRaces.Count == 0 && activeKeywords.Count == 0 && !activeCardType.HasValue) return null;
         int span = Math.Max(1, MaxSlot - 2);
         int chance = SynergyEarlyChance - (SynergyEarlyChance - SynergyLateChance) * (slot - 2) / span;
         int nudgeSeed = StableSeed.Derive(decision, 0x53594E /* SYN */);
-        if (StableSeed.Index(nudgeSeed, 100) >= chance) return null;
-        var synergyCandidates = candidates.Where(card =>
-            CardRaces(card).Any(activeRaces.Contains)
+        // Preserve the rarity roll and two ordinary slots. While the Esho package is intact,
+        // always leave a legal way to keep it intact. The other slots still allow a pivot.
+        bool esho = support != null && ids[0] == "TLC_110" && candidates.Any(c => support(c) > 0);
+        bool ladder = support != null && ids[0] == "TLC_830" && candidates.Any(c => support(c) >= 2);
+        if (ladder) chance = Math.Max(chance, beastCoverageChance);
+        if (!esho && StableSeed.Index(nudgeSeed, 100) >= chance) return null;
+        int best = ladder ? candidates.Max(support) : 0;
+        var synergyCandidates = candidates.Where(card => esho ? FitsEsho(card) : ladder ? support(card) == best :
+            (support != null && support(card) > 0) || CardRaces(card).Any(activeRaces.Contains)
             || activeKeywords.Any(keyword => HasKeyword(card, card.Text ?? "", keyword))
             || activeCardType.HasValue && card.Type == activeCardType.Value).ToList();
         if (synergyCandidates.Count == 0) return null;
@@ -366,6 +440,7 @@ public sealed class DraftRules
         for (int i = 0; i < synergyCandidates.Count; i++)
         {
             int weight = WeightFor(synergyCandidates[i]) * 100;
+            if (support != null && support(synergyCandidates[i]) == 3) weight *= 4;
             copyCounts.TryGetValue(synergyCandidates[i].Id, out int count);
             for (int k = 0; k < count; k++) weight = Math.Max(1, weight * SynergyCopyDecayPercent / 100);
             weights[i] = weight; total += weight;
@@ -418,7 +493,7 @@ public sealed class DraftRules
     {
         var result = new List<string>();
         for (int i = 0; i < OfferSize; i++) {
-            int index = StableSeed.Index(StableSeed.Derive(seed, Version, slot, i), choices.Count);
+            int index = StableSeed.Index(StableSeed.Derive(seed, SeedVersion, slot, i), choices.Count);
             result.Add(choices[index]); choices.RemoveAt(index);
         }
         return result.AsReadOnly();
@@ -488,11 +563,8 @@ public static class DraftBot
         for (int slot = 2; slot <= rules.MaxSlot; slot++)
         {
             var cards = result.Deck.Select(Cards.FromId).ToArray();
-            var choices = rules.Offers(seed, slot, result.Hero, result.Deck)
-                .Select(Cards.FromId).OrderByDescending(card => Score(card, cards, group, skill))
-                .ThenBy(card => card.Id, StringComparer.Ordinal).ToArray();
-            int index = StableSeed.Index(StableSeed.Derive(seed, slot, 0x424f54), 10000) < (1 - skill) * 8000 ? 1 : 0;
-            var chosen = choices[index];
+            var choices = rules.Offers(seed, slot, result.Hero, result.Deck).Select(Cards.FromId).ToArray();
+            var chosen = Pick(seed, slot, choices, cards, group, skill);
             result.Deck.Add(chosen.Id);
             // Use the same rubric for every draft, regardless of the skill that made the picks.
             result.Quality += Score(chosen, cards, group, 1);
@@ -503,14 +575,30 @@ public static class DraftBot
         return result;
     }
 
-    internal static double Score(EngineCard card, IReadOnlyList<EngineCard> deck, LegendaryGroup group, double skill)
+    internal static EngineCard Pick(long seed, int slot, EngineCard[] choices, EngineCard[] deck,
+        LegendaryGroup group, double skill, bool focused = true)
+    {
+        if (focused && group.Legendary == "TLC_110" && deck.Skip(1).All(DraftRules.FitsEsho)
+            && choices.Any(DraftRules.FitsEsho))
+            choices = choices.Where(DraftRules.FitsEsho).ToArray();
+        var ordered = choices.OrderByDescending(card => Score(card, deck, group, skill, focused))
+            .ThenBy(card => card.Id, StringComparer.Ordinal).ToArray();
+        bool miss = StableSeed.Index(StableSeed.Derive(seed, slot, 0x424f54), 10000) < (1 - skill) * 8000;
+        return ordered[miss && ordered.Length > 1 ? 1 : 0];
+    }
+
+    internal static double Score(EngineCard card, IReadOnlyList<EngineCard> deck, LegendaryGroup group, double skill, bool focused = true)
     {
         var synergy = group.Synergy;
         int[] target = synergy.Curve == ArenaDraftCurve.Aggro ? AggroCurve
             : synergy.Curve == ArenaDraftCurve.Control ? ControlCurve : MidrangeCurve;
         int bucket = ManaBucket(card);
         double pressure = deck.Count(c => ManaBucket(c) == bucket) - target[bucket] * (deck.Count + 1) / 30.0;
-        return CardValue(card) + skill * SynergyScore(card, synergy) - (0.25 + 0.25 * skill) * pressure;
+        var support = focused ? DraftRules.Support(group.Legendary, deck) : null;
+        double fit = support == null ? SynergyScore(card, synergy) : 0.5 * support(card);
+        if (focused && group.Legendary == "TLC_830" && support(card) >= 2)
+            fit += 1.0;
+        return CardValue(card) + skill * fit - (0.25 + 0.25 * skill) * pressure;
     }
 
     internal static double SynergyScore(EngineCard card, LegendaryGroupSynergy synergy)

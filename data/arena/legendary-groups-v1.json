@@ -358,24 +358,21 @@
       }
     },
     {
-      "legendary": "CORE_AT_123",
+      "legendary": "TLC_229",
       "hero": "HERO_02",
-      "theme": "Dragon Frostguard",
+      "theme": "Unique Tribes",
       "cards": [
-        "FIR_927",
-        "END_030",
-        "EDR_572"
+        "TLC_222",
+        "TLC_464",
+        "DINO_412"
       ],
       "synergy": {
-        "races": [
-          "DRAGON"
-        ],
+        "races": [],
         "keywords": [
-          "Taunt",
-          "Overload"
+          "Quest"
         ],
-        "cardType": "MINION",
-        "curve": "control"
+        "cardType": "SPELL",
+        "curve": "midrange"
       }
     },
     {
@@ -729,23 +726,22 @@
       }
     },
     {
-      "legendary": "CATA_432",
+      "legendary": "TLC_426",
       "hero": "HERO_04",
-      "theme": "Colossal Dragon Formation",
+      "theme": "Murloc Tide",
       "cards": [
-        "DINO_405",
-        "TLC_441",
-        "JAIL_329"
+        "CORE_EX1_509",
+        "TLC_442",
+        "TLC_438"
       ],
       "synergy": {
         "races": [
-          "DRAGON"
+          "MURLOC"
         ],
         "keywords": [
-          "Divine Shield",
-          "Taunt"
+          "Quest"
         ],
-        "cardType": "ANY",
+        "cardType": "SPELL",
         "curve": "midrange"
       }
     },
@@ -888,23 +884,22 @@
       }
     },
     {
-      "legendary": "CATA_550",
+      "legendary": "TLC_830",
       "hero": "HERO_05",
-      "theme": "Magmaw Brood",
+      "theme": "Beast Ladder",
       "cards": [
-        "TLC_822",
-        "JAIL_395",
-        "JAIL_998"
+        "TLC_824",
+        "TLC_827",
+        "TLC_822"
       ],
       "synergy": {
         "races": [
           "BEAST"
         ],
         "keywords": [
-          "Deathrattle",
-          "Rush"
+          "Quest"
         ],
-        "cardType": "MINION",
+        "cardType": "SPELL",
         "curve": "midrange"
       }
     },
@@ -1084,22 +1079,21 @@
       }
     },
     {
-      "legendary": "TLC_257",
+      "legendary": "TLC_239",
       "hero": "HERO_06",
-      "theme": "Five-Mana Giants",
+      "theme": "Bloom Flood",
       "cards": [
-        "CATA_136",
-        "DINO_421",
-        "CORE_YOP_034"
+        "TLC_232",
+        "CORE_SW_429",
+        "END_009"
       ],
       "synergy": {
         "races": [],
         "keywords": [
-          "Taunt",
-          "Rush"
+          "Quest"
         ],
-        "cardType": "MINION",
-        "curve": "control"
+        "cardType": "SPELL",
+        "curve": "midrange"
       }
     },
     {
@@ -1975,22 +1969,24 @@
       }
     },
     {
-      "legendary": "TLC_EVENT_402",
+      "legendary": "TLC_433",
       "hero": "HERO_11",
-      "theme": "Deathrattle Board Reset",
+      "theme": "Corpse Spending Quest",
       "cards": [
-        "JAIL_450",
-        "TLC_443",
-        "CATA_471"
+        "CORE_WW_374",
+        "CATA_465",
+        "JAIL_450"
       ],
       "synergy": {
-        "races": [],
-        "keywords": [
-          "Deathrattle",
-          "Reborn"
+        "races": [
+          "UNDEAD"
         ],
-        "cardType": "MINION",
-        "curve": "control"
+        "keywords": [
+          "Quest",
+          "Rush"
+        ],
+        "cardType": "ANY",
+        "curve": "midrange"
       }
     },
     {
@@ -2416,5 +2412,108 @@
         "curve": "control"
       }
     }
-  ]
+  ],
+  "v2Replacements": {
+    "TLC_229": {
+      "legendary": "CORE_AT_123",
+      "hero": "HERO_02",
+      "theme": "Dragon Frostguard",
+      "cards": [
+        "FIR_927",
+        "END_030",
+        "EDR_572"
+      ],
+      "synergy": {
+        "races": [
+          "DRAGON"
+        ],
+        "keywords": [
+          "Taunt",
+          "Overload"
+        ],
+        "cardType": "MINION",
+        "curve": "control"
+      }
+    },
+    "TLC_426": {
+      "legendary": "CATA_432",
+      "hero": "HERO_04",
+      "theme": "Colossal Dragon Formation",
+      "cards": [
+        "DINO_405",
+        "TLC_441",
+        "JAIL_329"
+      ],
+      "synergy": {
+        "races": [
+          "DRAGON"
+        ],
+        "keywords": [
+          "Divine Shield",
+          "Taunt"
+        ],
+        "cardType": "ANY",
+        "curve": "midrange"
+      }
+    },
+    "TLC_830": {
+      "legendary": "CATA_550",
+      "hero": "HERO_05",
+      "theme": "Magmaw Brood",
+      "cards": [
+        "TLC_822",
+        "JAIL_395",
+        "JAIL_998"
+      ],
+      "synergy": {
+        "races": [
+          "BEAST"
+        ],
+        "keywords": [
+          "Deathrattle",
+          "Rush"
+        ],
+        "cardType": "MINION",
+        "curve": "midrange"
+      }
+    },
+    "TLC_239": {
+      "legendary": "TLC_257",
+      "hero": "HERO_06",
+      "theme": "Five-Mana Giants",
+      "cards": [
+        "CATA_136",
+        "DINO_421",
+        "CORE_YOP_034"
+      ],
+      "synergy": {
+        "races": [],
+        "keywords": [
+          "Taunt",
+          "Rush"
+        ],
+        "cardType": "MINION",
+        "curve": "control"
+      }
+    },
+    "TLC_433": {
+      "legendary": "TLC_EVENT_402",
+      "hero": "HERO_11",
+      "theme": "Deathrattle Board Reset",
+      "cards": [
+        "JAIL_450",
+        "TLC_443",
+        "CATA_471"
+      ],
+      "synergy": {
+        "races": [],
+        "keywords": [
+          "Deathrattle",
+          "Reborn"
+        ],
+        "cardType": "MINION",
+        "curve": "control"
+      }
+    }
+  }
 }

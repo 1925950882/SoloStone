@@ -23,12 +23,14 @@ internal static class NativePowerSource
     {
         log = logger;
         if (!HandheldPolicy.ProtectFrameRate(deckHost, touchUiActive)) return;
+#if !SOLOSTONE_MACOS
         if (deckHost)
         {
             var method = AccessTools.Method(typeof(UnityTouchScreenService), "GetBatteryMode")
                 ?? throw new MissingMethodException("UnityTouchScreenService", "GetBatteryMode");
             harmony.Patch(method, postfix: new HarmonyMethod(typeof(NativePowerSource), nameof(AlwaysMains)));
         }
+#endif
         // Belt and braces: whatever lowers the saved rate inside UpdateFramerateSettings, the player's higher choice is put back.
         harmony.Patch(AccessTools.Method(typeof(GraphicsManager), "UpdateFramerateSettings")
             ?? throw new MissingMethodException("GraphicsManager", "UpdateFramerateSettings"),
@@ -57,6 +59,7 @@ internal static class NativePowerSource
         catch (Exception error) { log?.LogWarning("FRAME_RATE restore: " + error.Message); }
     }
 
+#if !SOLOSTONE_MACOS
     private static void AlwaysMains(ref PowerSource __result)
     {
         if (__result != PowerSource.BatteryPower) return;
@@ -65,4 +68,5 @@ internal static class NativePowerSource
         logged = true;
         log?.LogInfo("FRAME_RATE battery power reported as AC: the saved frame rate is no longer clamped to 30");
     }
+#endif
 }

@@ -209,8 +209,10 @@ The settings are saved in `BepInEx\config\solostone.plugin.cfg` in the copy.
 
 ## Game language
 
-The game starts in English, or in a language your copy has if it has no English files. SoloStone's own menus are
-always in English, and so is the text of the cards described under "Known issues".
+The game starts in English, or in a language your copy has if it has no English files. With Simplified Chinese
+(zhCN), the Change Profile and Report Issue buttons, save picker, save creation, Sandbox, Pace, NPC Difficulty
+and issue report screens use Chinese. This also covers the SoloStone Options and Tracker Options panels and the
+Help popup with the Discord invite. Other menus and the card text described under "Known issues" may remain in English.
 
 To switch, open **Options**, then **SoloStone Options**, and press **Language: <name>**. It offers the next language
 your copy has files for; with only one, pressing it explains how to add another. The change applies the next time you
@@ -363,8 +365,7 @@ or your organization manages the computer, ask the administrator for help.
 - **Antivirus:** a loader file in the copy (`winhttp.dll`) can trigger false alarms in some antivirus programs.
   Do not switch your antivirus off. If it flags the file, check the installer as in "Optional: check your download" and
   report it to your antivirus vendor as a false positive. If you are not comfortable, do not install.
-- Steam Deck is not supported yet. For Linux, see [LINUX.md](LINUX.md). SoloStone's own menus are in English only; see
-  "Game language" for the game's text.
+- Steam Deck is not supported yet. For Linux, see [LINUX.md](LINUX.md). See "Game language" for language support.
 
 Problems or questions: see [CONTRIBUTING.md](../.github/CONTRIBUTING.md). Logs in `%LOCALAPPDATA%\SoloStone\reports` can include
 your Windows user name and folder paths; remove those before you post a log.
